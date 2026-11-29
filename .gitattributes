@@ -1,0 +1,9 @@
+# Line endings: LF in the repository and in every working tree, on macOS and Windows.
+# This checkout is shared through Dropbox, so a Windows checkout that writes CRLF
+# (core.autocrlf=true) shows every text file as modified on the Mac. eol=lf overrides
+# autocrlf; text=auto still leaves binary files untouched.
+* text=auto eol=lf
+
+# cmd.exe misparses labels and goto in LF batch files; keep them CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
