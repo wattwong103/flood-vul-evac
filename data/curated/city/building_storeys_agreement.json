@@ -1,5 +1,5 @@
 {
-  "built_at": "2026-12-23T16:27:49+00:00",
+  "built_at": "2026-12-23T16:49:16+00:00",
   "aoi_id": "bangkok-bma",
   "analysis_crs": "EPSG:32647",
   "footprint_source": {
@@ -8,13 +8,15 @@
   },
   "storey_source": {
     "source_id": "bma-building-footprints-storeys",
-    "retrieved_at": "2026-12-23T16:01:14+00:00",
-    "content_sha256": "c6b6bd4f5a52b32c10b52e59a8dd331ba7ddaadf15386e62bbfb48ac60f61724",
+    "retrieved_at": "2026-12-23T16:44:41+00:00",
+    "content_sha256": "bb17ddfdea2ad0069ddb885631d91e47bad4ab5e43f591c956ecac6f7aaa3620",
     "licence_snapshot": "No written licence on file",
     "request_parameters": {
       "role": "building_storeys",
       "input_sha256": {
         "polygons": "59711767be7359ced85e664f6f12b639a6993ff0ceed91b616e26db5431d2c64",
+        "polygons_shx": "a3942168ce3654db7a46e4fcadc19f82f15dbd2fc95837429e36f7e920abedb1",
+        "polygons_prj": "c77be1866509aabe2a1252f1985cf6edf712ac78fb01f3cc0a0c6a5a82e2f250",
         "table": "e51da7a1266bdf6a22b7b0e524271fd6ffadbd36f1295b9b50cd6c52862ab761"
       },
       "attribution": "Bangkok Metropolitan Administration",
@@ -39,20 +41,27 @@
     "buildings": 273769,
     "tagged_height": 577,
     "derived_from_levels": 4308,
-    "unknown_height": 75339,
+    "unknown_height": 75341,
     "coverage_share": 0.7248,
     "metres_per_level": 3.0,
     "metres_per_level_source": "Scenario assumption: 3.0 m per storey. Not a Bangkok building-code survey. Sensitivity to 2.8-3.5 m should be reported before any capacity claim.",
-    "derived_from_bma_storeys": 193545
+    "derived_from_bma_storeys": 193543
   },
   "footprints_over_several_reference_buildings": 43472,
-  "of_those_with_differing_storeys": 11192,
+  "of_those_with_differing_storeys": 10988,
   "agreement_with_osm_levels": {
     "compared": 17691,
     "exact_share": 0.5562,
     "within_one_share": 0.8534,
     "mean_difference": -0.6453,
     "bands": [
+      {
+        "osm_levels": "under 1",
+        "compared": 1,
+        "exact_share": 0.0,
+        "within_one_share": 0.0,
+        "mean_difference": 4.0
+      },
       {
         "osm_levels": "1",
         "compared": 335,
@@ -76,9 +85,9 @@
       },
       {
         "osm_levels": "4",
-        "compared": 3217,
-        "exact_share": 0.3792,
-        "within_one_share": 0.8869,
+        "compared": 3224,
+        "exact_share": 0.3784,
+        "within_one_share": 0.8871,
         "mean_difference": -0.5278
       },
       {

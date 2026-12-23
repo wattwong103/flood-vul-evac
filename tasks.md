@@ -195,7 +195,8 @@ alone.
   A footprint takes the storey count of the BMA building under its interior
   point (North, 24 December 2026, on measurement of five rules).
 - A run uses the source only when its configuration names it; the registry pins
-  the two raw files by hash. No tracked configuration names it yet, so existing
+  the source files by hash (polygons, their index and projection
+  files, and the table). No tracked configuration names it yet, so existing
   runs and released bundles are unchanged. **North decides which runs name it.**
 - Evidence: `data/curated/city/building_storeys_agreement.json`. Height
   evidence inside Bangkok rises from 8.1% to 72.5% of OSM footprints; BMA
