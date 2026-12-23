@@ -165,6 +165,7 @@
 .status-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 9px; letter-spacing: .07em; text-transform: uppercase; font-weight: 800; }
 .status-glyph { font-size: 9px; }
 .status-approved { border-color: #5c9c6b; color: #2f7d5c; background: #eaf3ea; }
+.status-permitted { border-color: #5b8bb5; color: #2c5f8a; background: #e8f0f7; }
 .status-verify { border-color: #d29b45; color: #96601c; background: #fdf1dc; }
 .status-rejected { border-color: #c9634f; color: #a23d2c; background: #fbe9e5; }
 .status-unknown { border-color: #97a6a1; color: #5e6e69; background: #edf0e9; }
@@ -253,6 +254,7 @@
 .row-gated { background: #fdf6e6; }
 .row-gated td:first-child { box-shadow: inset 3px 0 0 var(--orange); }
 .row-approved td:first-child { box-shadow: inset 3px 0 0 #5c9c6b; }
+.row-permitted td:first-child { box-shadow: inset 3px 0 0 #5b8bb5; }
 .cell-sub { display: block; font-size: 10px; color: #55655f; line-height: 1.5; margin-top: 2px; }
 .cell-gate { color: #96601c; font-weight: 600; }
 .row-link { display: inline-grid; place-items: center; }

@@ -1,9 +1,10 @@
 /**
  * Data Registry — `GET /v1/sources`.
  *
- * A dataset only reaches the pipeline when it is accessible to anyone *and*
- * explicitly reusable. Non-approved states are marked with a glyph and a
- * sentence as well as colour, and the reason a row is gated is shown.
+ * A dataset is approved only when it is accessible to anyone *and* explicitly
+ * reusable. A permitted dataset is held under a recorded permission and used
+ * only by runs that name it. Non-approved states are marked with a glyph and
+ * a sentence as well as colour, and the reason a row is gated is shown.
  */
 
 import { useMemo, useState } from "react";
@@ -39,7 +40,7 @@ export function DataRegistry() {
   const sources = useMemo(() => asSourceList(registry.data), [registry.data]);
 
   const counts = useMemo(() => {
-    const tally: Record<SourceStatus, number> = { approved: 0, verify: 0, rejected: 0 };
+    const tally: Record<SourceStatus, number> = { approved: 0, permitted: 0, verify: 0, rejected: 0 };
     for (const source of sources) {
       const status = normaliseStatus(source.status);
       if (isSourceStatus(status)) tally[status] += 1;
@@ -63,7 +64,7 @@ export function DataRegistry() {
       <PageIntro
         kicker="03 · Evidence ledger"
         title="Every layer earns its place."
-        lead="Public access and explicit reuse permission are both required. If either is missing the dataset stays out of the pipeline, and the registry says so."
+        lead="A dataset is approved only with public access and explicit reuse permission. One the project holds under a recorded permission is marked permitted and is used only by runs that name it. Anything else stays out of the pipeline, and the registry says so."
       />
 
       <div className="registry-toolbar">
@@ -145,10 +146,12 @@ export function DataRegistry() {
           </p>
         </article>
         <article>
-          <h2>Three states, not two</h2>
+          <h2>Four states, not two</h2>
           <p>
             <b>Verify</b> is a real state: public, but the licence or access terms are not
-            clear enough to ingest. It is not a softer approved.
+            clear enough to ingest. It is not a softer approved. <b>Permitted</b> is not
+            public: the project holds the files under a recorded permission, a run uses
+            them only when it names the source, and the raw files are never published.
           </p>
         </article>
         <article>
@@ -176,7 +179,11 @@ function RegistryRow({ source }: { source: SourceRecord }) {
   const notes = source.notes ?? null;
 
   return (
-    <TableRow className={status === "approved" ? "row-approved" : "row-gated"}>
+    <TableRow
+      className={
+        status === "approved" ? "row-approved" : status === "permitted" ? "row-permitted" : "row-gated"
+      }
+    >
       <TableCell>
         <Badge
           variant="outline"
@@ -211,6 +218,9 @@ function RegistryRow({ source }: { source: SourceRecord }) {
         <span className="cell-sub">{formatText(source.licence)}</span>
         {copy && status !== "approved" ? (
           <span className="cell-sub cell-gate">{copy.sentence}</span>
+        ) : null}
+        {status === "permitted" && source.permission_basis ? (
+          <span className="cell-sub">Permission: {source.permission_basis}</span>
         ) : null}
         {notes ? <span className="cell-sub muted">{notes}</span> : null}
         {source.reviewed_at || source.reviewer ? (
