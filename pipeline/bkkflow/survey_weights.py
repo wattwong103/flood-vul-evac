@@ -1,9 +1,9 @@
 """Post-stratification weights for household travel-survey respondents.
 
-Neither survey carries expansion weights and both samples lean toward
-working-age adults, so targets are reported twice: as the raw sample gives
-them, and re-weighted so each province, sex and age band counts in proportion
-to its population.
+Neither survey carries expansion weights, so a raw sample share is not a
+population share. Targets are reported twice: as the raw sample gives them,
+and re-weighted so each province and age band (and sex, when the population
+margins are split by sex) counts in proportion to its population.
 
 A person's weight is their cell's population divided by the people in the
 cell. What the weighting does with a cell it cannot weight well is reported,

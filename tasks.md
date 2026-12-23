@@ -172,14 +172,20 @@ re-weighted side by side.
 - Compute trip rate, trip making, participation, departure time, stay
   duration, distance and mode, vehicle access and travel ability, each with the
   number of people behind it; hide any cell under 20 people.
-- Re-weight by home province and age band to open population margins, and
-  report merged, uncovered and thin cells and the effective sample size.
+- Re-weight by home province and age band to open population margins, for
+  the same people as the raw table, and report merged, uncovered and thin
+  cells and the effective sample size.
 - Write the table outside git. The repository holds the code, tests on made-up
   data and [`docs/MOBILITY_TARGETS.md`](docs/MOBILITY_TARGETS.md), with no
   survey-derived number.
 - **Open for North:** confirm OTP's reuse terms before any target is published
-  or used in a run; supply OTP's 2017 code list, since its mode codes are read
-  from the blank questionnaire.
+  or used in a run; supply OTP's 2017 code list, since its mode codes, sex
+  coding and trip-leg structure are read from the blank questionnaire and the
+  file; supply DOPA's registered population by age, sex and province if the
+  weighting should use registered population and sex.
+- Not done here, for BKK-038b: intervals by household resampling; a population
+  margin on household vehicle ownership; a Bangkok-only cut beside the
+  whole-region targets.
 
 ### BKK-038b — Calibrate mobility and run interaction-aware sensitivity
 
