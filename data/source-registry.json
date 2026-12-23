@@ -396,9 +396,11 @@
       "reviewed_at": "2026-12-24",
       "input_sha256": {
         "polygons": "59711767be7359ced85e664f6f12b639a6993ff0ceed91b616e26db5431d2c64",
+        "polygons_shx": "a3942168ce3654db7a46e4fcadc19f82f15dbd2fc95837429e36f7e920abedb1",
+        "polygons_prj": "c77be1866509aabe2a1252f1985cf6edf712ac78fb01f3cc0a0c6a5a82e2f250",
         "table": "e51da7a1266bdf6a22b7b0e524271fd6ffadbd36f1295b9b50cd6c52862ab761"
       },
-      "notes": "Only storey count, use code, material code, district and geometry are read. Building names, house numbers and addresses in the source table are never loaded. Storeys are converted to metres at the stated metres-per-level assumption, so the height is derived, not measured. A building rebuilt after the survey can carry a stale storey count. Raw files stay outside git."
+      "notes": "Only storey count, use code, material code, footprint area, coordinates and geometry are read. Building names, house numbers, district and addresses in the source table are never loaded, and a use or material code that is not a short number is set aside. Storeys are converted to metres at the stated metres-per-level assumption, so the height is derived, not measured. A building rebuilt after the survey can carry a stale storey count. Raw files stay outside git."
     }
   ]
 }

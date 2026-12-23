@@ -64,7 +64,8 @@ def build(
     mixed = int(
         (
             (with_reference["bma_buildings_inside"] > 1)
-            & (with_reference["bma_storeys_min"] != with_reference["bma_storeys_max"])
+            # "<" is False when either side is unknown; "!=" would count two unknowns as differing.
+            & (with_reference["bma_storeys_min"] < with_reference["bma_storeys_max"])
         ).sum()
     )
     return {

@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from ..util import DATA_DIR, read_json
 
@@ -87,7 +87,8 @@ class SourceRegistry:
             status = item.get("status", VERIFY)
             if status not in STATUS_VALUES:
                 raise ValueError(f"{item.get('source_id')}: unknown status {status!r}")
-            if status == PERMITTED and not str(item.get("permission_basis", "")).strip():
+            basis = item.get("permission_basis")
+            if status == PERMITTED and not (isinstance(basis, str) and basis.strip()):
                 raise ValueError(f"{source_id}: a permitted source must state its permission_basis")
             self._sources[source_id] = Source(
                 source_id=source_id,
@@ -126,7 +127,9 @@ class SourceRegistry:
         """
         return self._require(source_ids, lambda source: source.is_usable)
 
-    def _require(self, source_ids: Iterable[str], admitted) -> list[Source]:
+    def _require(
+        self, source_ids: Iterable[str], admitted: Callable[[Source], bool]
+    ) -> list[Source]:
         resolved: list[Source] = []
         problems: list[str] = []
         for source_id in source_ids:

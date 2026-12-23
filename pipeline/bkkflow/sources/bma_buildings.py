@@ -6,11 +6,12 @@ module asks ``require_usable`` and never ``require_approved``.
 
 What is read, and what is not:
 
-* **Read** - storey count, use code, material code, district name, footprint
-  area and the coordinate that locates each table row.
-* **Never read** - building names, house numbers, village, road, soi and
-  address fields. They are left out of the column list at the reader, so they
-  never enter memory or any output.
+* **Read** - storey count, use code, material code, footprint area and the
+  coordinate that locates each table row; from the shapefile, geometry only.
+* **Never materialised** - building names, house numbers, village, road, soi,
+  district and address fields. They are left out of the column list at both
+  readers. A use or material code that is not a short number is set aside, so
+  a row shifted by a stray comma cannot carry free text into a code column.
 
 The polygons ship without attributes and the table is in another row order
 with a repeating ``OBJECTID``, so there is no key. Each table row is matched to
@@ -25,6 +26,7 @@ from typing import Any
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import pyogrio
 import shapely
 
 from ..buildings import METRES_PER_LEVEL
@@ -35,7 +37,17 @@ SOURCE_ID = "bma-building-footprints-storeys"
 
 #: The only table columns ever read. Names, house numbers and addresses are
 #: absent on purpose; a test pins this list.
-TABLE_COLUMNS = ("BL_NSTOREY", "BL_USE", "BL_MATL", "BL_DISTRIC", "Shape_Area", "xcoord", "ycoord")
+TABLE_COLUMNS = ("BL_NSTOREY", "BL_USE", "BL_MATL", "Shape_Area", "xcoord", "ycoord")
+
+#: The survey's coordinates and areas are in this CRS. A different projection
+#: file beside the polygons would move every building, so it is refused.
+SOURCE_EPSG = 32647
+
+#: Every file a staged reference depends on, each pinned by hash in the registry.
+PINNED_INPUTS = ("polygons", "polygons_shx", "polygons_prj", "table")
+
+#: A use or material code is a short number. Anything else is not a code.
+CODE_PATTERN = r"\d{1,4}"
 
 STAGED_PATH = STAGED_DIR / "bma_buildings"
 REFERENCE_FILE = "buildings.parquet"
@@ -108,27 +120,37 @@ def join_polygons_to_table(
     areas = shapely.area(geometries)
     tree = shapely.STRtree(geometries)
     row_areas = pd.to_numeric(table["Shape_Area"], errors="coerce").to_numpy(dtype="float64")
-    points = shapely.points(
-        pd.to_numeric(table["xcoord"], errors="coerce").to_numpy(dtype="float64"),
-        pd.to_numeric(table["ycoord"], errors="coerce").to_numpy(dtype="float64"),
-    )
+    xs = pd.to_numeric(table["xcoord"], errors="coerce").to_numpy(dtype="float64")
+    ys = pd.to_numeric(table["ycoord"], errors="coerce").to_numpy(dtype="float64")
+    # A row with no usable coordinate cannot be located; it is counted, not guessed.
+    located = np.flatnonzero(np.isfinite(xs) & np.isfinite(ys))
+    points = shapely.points(xs[located], ys[located])
+    several: dict[str, int] = {}
 
-    def same_area(rows: np.ndarray, polys: np.ndarray, method: str) -> pd.DataFrame:
-        difference = np.abs(areas[polys] - row_areas[rows])
-        pairs = pd.DataFrame({"row": rows, "poly": polys, "difference": difference})
+    def same_area(local_rows: np.ndarray, polys: np.ndarray, method: str) -> pd.DataFrame:
+        rows = located[local_rows]
+        pairs = pd.DataFrame(
+            {
+                "row": rows,
+                "poly": polys,
+                "difference": np.abs(areas[polys] - row_areas[rows]),
+                "distance": shapely.distance(points[local_rows], geometries[polys]),
+            }
+        )
         pairs = pairs[pairs["difference"] < area_tolerance_m2]
-        # One polygon per row: the closest area, then the lowest polygon index.
-        pairs = pairs.sort_values(["row", "difference", "poly"], kind="stable").drop_duplicates("row")
-        return pairs.assign(method=method)
+        several[method] = int((pairs.groupby("row").size() > 1).sum())
+        # One polygon per row: the nearest, then the closest area, then the
+        # lowest polygon index. Identical neighbouring buildings share an area,
+        # so distance has to decide before anything else does.
+        pairs = pairs.sort_values(["row", "distance", "difference", "poly"], kind="stable")
+        return pairs.drop_duplicates("row").assign(method=method)
 
     row_index, poly_index = tree.query(points, predicate="within")
     inside = same_area(row_index, poly_index, "inside")
-    remaining = np.setdiff1d(np.arange(len(table)), inside["row"].to_numpy())
-    if len(remaining):
-        near_row, near_poly = tree.query(points[remaining], predicate="dwithin", distance=near_distance_m)
-        near = same_area(remaining[near_row], near_poly, "near")
-    else:
-        near = inside.iloc[0:0]
+    matched_local = np.flatnonzero(np.isin(located, inside["row"].to_numpy()))
+    remaining = np.setdiff1d(np.arange(len(located)), matched_local)
+    near_row, near_poly = tree.query(points[remaining], predicate="dwithin", distance=near_distance_m)
+    near = same_area(remaining[near_row], near_poly, "near")
     matches = pd.concat([inside, near], ignore_index=True).sort_values(["poly", "row"], kind="stable")
 
     raw_storeys = pd.to_numeric(table["BL_NSTOREY"], errors="coerce").to_numpy(dtype="float64")
@@ -143,19 +165,28 @@ def join_polygons_to_table(
     rows = first["row"].to_numpy()
     polys = first["poly"].to_numpy()
     storeys, storey_counts = clean_storeys(pd.Series(first["storeys_raw"].to_numpy()))
-    storeys = storeys.mask(np.isin(polys, conflicting.to_numpy()))
+    in_conflict = np.isin(polys, conflicting.to_numpy())
+    # The counts describe the buildings written: a conflict is not a usable count.
+    storey_counts["conflicting"] = int((storeys.notna().to_numpy() & in_conflict).sum())
+    storey_counts["usable"] -= storey_counts["conflicting"]
+    storeys = storeys.mask(in_conflict)
+    invalid_codes: dict[str, int] = {}
 
-    def column(name: str) -> np.ndarray:
-        return table[name].to_numpy()[rows]
+    def code(name: str, label: str) -> np.ndarray:
+        """A code column, with anything that is not a short number set aside."""
+        values = table[name].iloc[rows]
+        text = values.astype("string").str.strip()
+        is_code = text.str.fullmatch(CODE_PATTERN).fillna(False).to_numpy(dtype=bool)
+        invalid_codes[label] = int((values.notna().to_numpy() & ~is_code).sum())
+        return np.where(is_code, text.to_numpy(dtype=object), None)
 
     joined = gpd.GeoDataFrame(
         {
             "bma_row": rows,
             "storeys": storeys.to_numpy(),
             "storeys_raw": first["storeys_raw"].to_numpy(),
-            "use_code": column("BL_USE"),
-            "material_code": column("BL_MATL"),
-            "district": column("BL_DISTRIC"),
+            "use_code": code("BL_USE", "use_code"),
+            "material_code": code("BL_MATL", "material_code"),
             "footprint_m2": np.round(areas[polys], 2),
             "join_method": first["method"].to_numpy(),
         },
@@ -167,13 +198,17 @@ def join_polygons_to_table(
         "table_rows": int(len(table)),
         "rows_matched": int(len(matches)),
         "rows_unmatched": int(len(table) - len(matches)),
+        "rows_without_coordinates": int(len(table) - len(located)),
         "matched_inside": int(len(inside)),
         "matched_near": int(len(near)),
+        "rows_with_several_inside_candidates": several["inside"],
+        "rows_with_several_near_candidates": several["near"],
         "rows_sharing_a_polygon": int((rows_per_polygon > 1).sum()),
         "polygons_with_conflicting_storeys": int(len(conflicting)),
         "polygons_without_row": int(len(polygons) - len(first)),
         "buildings": int(len(joined)),
         "storeys": storey_counts,
+        "invalid_codes": invalid_codes,
         "area_tolerance_m2": area_tolerance_m2,
         "near_distance_m": near_distance_m,
     }
@@ -185,9 +220,24 @@ def read_table(path: str | Path) -> pd.DataFrame:
     return pd.read_csv(
         path,
         usecols=list(TABLE_COLUMNS),
-        dtype={"BL_USE": str, "BL_MATL": str, "BL_DISTRIC": str},
+        dtype={"BL_USE": str, "BL_MATL": str},
         encoding="utf-8-sig",
     )[list(TABLE_COLUMNS)]
+
+
+def read_polygons(path: str | Path) -> gpd.GeoDataFrame:
+    """Read the polygons, asking the reader for geometry and no attribute.
+
+    The survey ships no attribute file, but one placed beside the polygons
+    could hold names and addresses, so no attribute column is ever requested.
+    """
+    return pyogrio.read_dataframe(path, columns=[])[["geometry"]]
+
+
+def _is_source_crs(crs: Any) -> bool:
+    if crs is None:
+        return False
+    return crs.to_epsg() == SOURCE_EPSG or crs.equals(f"EPSG:{SOURCE_EPSG}")
 
 
 def _file_record(path: Path) -> dict[str, Any]:
@@ -196,9 +246,12 @@ def _file_record(path: Path) -> dict[str, Any]:
 
 
 def _check_pinned_inputs(pins: dict[str, str] | None, inputs: dict[str, Any]) -> None:
-    """Raise when the registry pins input files and these are not them."""
-    if not pins:
-        return
+    """Raise unless the registry pins every input file and these are those files."""
+    if not pins or set(pins) != set(PINNED_INPUTS):
+        raise ValueError(
+            f"{SOURCE_ID}: the registry must pin every input file in input_sha256: "
+            + ", ".join(PINNED_INPUTS)
+        )
     different = [
         name for name, expected in pins.items()
         if (inputs.get(name) or {}).get("sha256") != expected
@@ -229,12 +282,17 @@ def stage(
     """
     source = (registry or load_registry()).require_usable([SOURCE_ID])[0]
     polygons_path, table_path = Path(polygons_path), Path(table_path)
-    inputs = {"polygons": _file_record(polygons_path), "table": _file_record(table_path)}
+    inputs = {
+        "polygons": _file_record(polygons_path),
+        "polygons_shx": _file_record(polygons_path.with_suffix(".shx")),
+        "polygons_prj": _file_record(polygons_path.with_suffix(".prj")),
+        "table": _file_record(table_path),
+    }
     _check_pinned_inputs(source.raw.get("input_sha256"), inputs)
 
-    polygons = gpd.read_file(polygons_path)[["geometry"]]
-    if polygons.crs is None or not polygons.crs.is_projected:
-        raise ValueError("the building polygons need a projected CRS in metres to be joined by area")
+    polygons = read_polygons(polygons_path)
+    if not _is_source_crs(polygons.crs):
+        raise ValueError(f"the building polygons must be in EPSG:{SOURCE_EPSG}, the CRS of the table's coordinates")
     joined, report = join_polygons_to_table(polygons, read_table(table_path))
 
     target = ensure_dir(Path(out_dir or STAGED_PATH))
@@ -297,8 +355,6 @@ def reference_for_run(
         raise ValueError(f"{source_id!r} is not a building storey source")
     source = (registry or load_registry()).require_usable([source_id])[0]
     pins = source.raw.get("input_sha256")
-    if not pins:
-        raise ValueError(f"{source_id}: the registry must pin the input files in input_sha256")
     reference, provenance = load_staged(staged_dir)
     if provenance.get("source_id") != source_id:
         raise ValueError("the staged building reference belongs to another source")
@@ -316,3 +372,28 @@ def reference_for_run(
         },
     )
     return reference[["storeys", "use_code", "material_code", "geometry"]], entry
+
+
+def resolve_for_run(
+    config: dict[str, Any],
+    *,
+    registry: SourceRegistry | None = None,
+    staged_dir: str | Path | None = None,
+) -> tuple[gpd.GeoDataFrame | None, dict[str, Any] | None]:
+    """The reference and its manifest entry when ``config`` names the source, else two Nones."""
+    source_id = configured_source_id(config)
+    if not source_id:
+        return None, None
+    return reference_for_run(source_id, registry=registry, staged_dir=staged_dir)
+
+
+def stats_source_entry(
+    version: dict[str, Any], *, registry: SourceRegistry | None = None
+) -> dict[str, str]:
+    """How run statistics list this source: with its registry status, never a fixed one."""
+    source = (registry or load_registry()).get(version["source_id"])
+    return {
+        "source_id": source.source_id,
+        "licence": version["licence_snapshot"],
+        "status": source.status,
+    }

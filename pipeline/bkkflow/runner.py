@@ -289,12 +289,8 @@ def execute_run(
     # A storey reference is used only when this pilot's configuration names
     # one. It is resolved here, with the other source gates, so a missing or
     # mismatched reference stops the run before any stage is computed.
-    storey_reference = None
-    storey_source = bma_buildings.configured_source_id(pilot)
-    if storey_source:
-        storey_reference, storey_version = bma_buildings.reference_for_run(
-            storey_source, registry=registry
-        )
+    storey_reference, storey_version = bma_buildings.resolve_for_run(pilot, registry=registry)
+    if storey_version is not None:
         context.source_versions.append(storey_version)
         context.warn(bma_buildings.RUN_WARNING)
     stage_start = time.time()
@@ -1036,6 +1032,7 @@ def _build_stats(
     report: validate_module.ValidationReport,
 ) -> dict[str, Any]:
     """Assemble the API-facing statistics payload from the contract."""
+    source_registry = load_registry()
     peak_states = edge_states[
         (edge_states["time_s"] == scenario.peak_time_s) & (edge_states["mode"] == mobility_module.MODE_WALK)
     ]
@@ -1102,11 +1099,13 @@ def _build_stats(
             "checks_failed": report.as_dict()["checks_failed"],
         },
         "warnings": context.warnings,
+        # Each source is listed with its registry status. Every source of a
+        # run passed a gate, but a permitted one is never reported as approved.
         "sources": [
             {
                 "source_id": entry["source_id"],
                 "licence": entry["licence_snapshot"].split(" (c)", 1)[0],
-                "status": "approved",
+                "status": source_registry.get(entry["source_id"]).status,
             }
             for entry in manifest["source_versions"]
         ],

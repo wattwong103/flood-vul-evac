@@ -16,7 +16,7 @@ than filled with a default.
 
 The storey reference is the BMA building survey. A footprint takes the storey
 count of the reference building under its interior point. That rule was chosen
-on measurement (2026-12-24, 273,753 footprints): it agreed with OSM levels at
+on measurement (2026-12-24, about 274,000 footprints): it agreed with OSM levels at
 least as well as largest-overlap, tallest-overlapping and overlap-weighted
 rules, and it is the simplest. Half of OSM footprints sit over several
 reference buildings, so the lowest and highest storey counts inside each
@@ -121,8 +121,10 @@ def match_reference_storeys(
     """Storey evidence for each footprint, in footprint order.
 
     ``bma_storeys`` is the storey count of the reference building under the
-    footprint's interior point; where several reference polygons hold that
-    point, the first in reference order. ``bma_buildings_inside`` counts the
+    footprint's interior point, its boundary included. Where several reference
+    polygons hold that point, as when it falls on a shared wall, the one
+    covering most of the footprint is taken, then the first in reference
+    order. ``bma_buildings_inside`` counts the
     reference buildings whose own interior point lies in the footprint, and
     ``bma_storeys_min``/``bma_storeys_max`` span those and the chosen one.
     """
@@ -157,13 +159,29 @@ def match_reference_storeys(
     footprint_geometries = footprints.to_numpy()
     storeys = reference["storeys"].to_numpy(dtype="float64")
 
+    # "intersects" keeps a point lying exactly on a reference boundary, which
+    # "within" would drop on both sides of a shared wall.
     footprint_index, reference_index = shapely.STRtree(reference_geometries).query(
-        shapely.point_on_surface(footprint_geometries), predicate="within"
+        shapely.point_on_surface(footprint_geometries), predicate="intersects"
     )
+    chosen = pd.DataFrame({"footprint": footprint_index, "reference": reference_index})
+    chosen["cover"] = 0.0
+    tied = chosen["footprint"].duplicated(keep=False).to_numpy()
+    if tied.any():
+        # Rounded to a square centimetre, so two buildings covering the same
+        # share are a tie for reference order to settle, not for float noise.
+        chosen.loc[tied, "cover"] = np.round(
+            shapely.area(
+                shapely.intersection(
+                    footprint_geometries[chosen.loc[tied, "footprint"].to_numpy()],
+                    reference_geometries[chosen.loc[tied, "reference"].to_numpy()],
+                )
+            ),
+            4,
+        )
     chosen = (
-        pd.DataFrame({"footprint": footprint_index, "reference": reference_index})
-        .sort_values(["footprint", "reference"], kind="stable")
-        .drop_duplicates("footprint")
+        chosen.sort_values(["footprint", "cover", "reference"], ascending=[True, False, True], kind="stable")
+        .drop_duplicates("footprint")[["footprint", "reference"]]
     )
     at, pick = chosen["footprint"].to_numpy(), chosen["reference"].to_numpy()
     result.loc[at, "bma_storeys"] = storeys[pick]
@@ -292,7 +310,7 @@ def build_building_table(
     if storey_reference is not None:
         # height_levels is the count the height was derived from; the OSM tag
         # stays visible beside it.
-        frame["osm_levels"] = levels
+        frame["osm_levels"] = levels.astype("float64")
         used_reference = frame["height_source"] == "bma_storeys"
         frame.loc[used_reference, "height_levels"] = frame.loc[used_reference, "bma_storeys"]
     frame["height_confidence"] = np.where(
@@ -384,14 +402,17 @@ def height_coverage(buildings: gpd.GeoDataFrame) -> dict[str, Any]:
     return coverage
 
 
-#: OSM level bands for the agreement report: (label, lowest, highest).
+#: OSM level bands for the agreement report: (label, lowest, below). Each band
+#: is half-open, so a half level such as 2.5 falls in "2" and every compared
+#: footprint lands in exactly one band.
 AGREEMENT_BANDS = (
-    ("1", 1, 1),
-    ("2", 2, 2),
-    ("3", 3, 3),
-    ("4", 4, 4),
-    ("5-7", 5, 7),
-    ("8-22", 8, 22),
+    ("under 1", None, 1),
+    ("1", 1, 2),
+    ("2", 2, 3),
+    ("3", 3, 4),
+    ("4", 4, 5),
+    ("5-7", 5, 8),
+    ("8-22", 8, 23),
     ("23+", 23, None),
 )
 
@@ -420,8 +441,12 @@ def storey_agreement(buildings: pd.DataFrame) -> dict[str, Any]:
         }
 
     bands: list[dict[str, Any]] = []
-    for label, lowest, highest in AGREEMENT_BANDS:
-        in_band = (levels >= lowest) & ((levels <= highest) if highest is not None else True)
+    for label, lowest, below in AGREEMENT_BANDS:
+        in_band = pd.Series(True, index=levels.index)
+        if lowest is not None:
+            in_band &= levels >= lowest
+        if below is not None:
+            in_band &= levels < below
         if in_band.any():
             bands.append({"osm_levels": label, **summary(difference[in_band])})
     return {**summary(difference), "bands": bands}

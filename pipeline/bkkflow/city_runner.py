@@ -228,13 +228,8 @@ def execute_city_run(
     population_version = population_source_version(aoi_id)
     coverage_reference = save_coverage(ingest["coverage"], run_dir)
     # A storey reference is used only when the city configuration names one.
-    storey_reference = None
-    storey_version = None
-    storey_source = bma_buildings.configured_source_id(config)
-    if storey_source:
-        storey_reference, storey_version = bma_buildings.reference_for_run(
-            storey_source, registry=load_registry()
-        )
+    storey_reference, storey_version = bma_buildings.resolve_for_run(config, registry=load_registry())
+    if storey_version is not None:
         warnings.append(bma_buildings.RUN_WARNING)
     record("sources", time.time() - stage_start, rows=int(ingest["road_ways"]),
            note="regional PBF extract via GDAL, not tiled Overpass")
@@ -824,6 +819,8 @@ def execute_city_run(
                 "licence": "CC BY 4.0",
                 "status": "approved" if extent_source is not None else "unavailable",
             },
+            # Listed only when the run used the storey reference, with its registry status.
+            *([bma_buildings.stats_source_entry(storey_version)] if storey_version is not None else []),
         ],
         "elapsed_seconds": round(time.time() - started, 1),
     }
