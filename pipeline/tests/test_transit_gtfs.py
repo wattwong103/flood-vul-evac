@@ -6,6 +6,7 @@ stop served by two modes, a stop served by none, and a stop with no position.
 
 from __future__ import annotations
 
+import json
 import sys
 import zipfile
 from pathlib import Path
@@ -110,23 +111,91 @@ def test_shapes_become_one_line_each_with_the_mode_that_runs_on_them(tmp_path: P
     assert by_id.loc["SH1", "route_ids"] == "R1"
 
 
-def test_a_shape_that_repeats_its_loop_many_times_is_cut_to_one_lap(tmp_path: Path) -> None:
-    """Found in the real feed: a circular bus route whose shape goes round its loop about 200 times."""
-    corners = [(13.7000, 100.5000), (13.7000, 100.5100), (13.7100, 100.5100), (13.7100, 100.5000)]
-    rows = [f"LOOP,{lat},{lon},{lap * 4 + i + 1}" for lap in range(5) for i, (lat, lon) in enumerate(corners)]
+def _with_shape(rows: list[str], shape_id: str) -> dict[str, str]:
     tables = dict(TABLES)
     tables["shapes.txt"] = TABLES["shapes.txt"] + "\n".join(rows) + "\n"
-    tables["trips.txt"] = TABLES["trips.txt"] + "R1,wk,T9,LOOP\n"
-    feed = transit_gtfs.read_feed(_write_feed(tmp_path / "feed.zip", tables))
+    tables["trips.txt"] = TABLES["trips.txt"] + f"R1,wk,T9,{shape_id}\n"
+    return tables
+
+
+def test_a_shape_that_keeps_revisiting_its_points_is_left_out_and_reported(tmp_path: Path) -> None:
+    """Found in the real feed: one bus shape of 64,179 points over 302 positions, jumping between them.
+
+    No single line can be recovered from such a shape without inventing one, so it is left out
+    and named in the report.
+    """
+    corners = [(13.7000, 100.5000), (13.7000, 100.5100), (13.7100, 100.5100), (13.7100, 100.5000)]
+    rows = [f"LOOP,{lat},{lon},{lap * 4 + i + 1}" for lap in range(5) for i, (lat, lon) in enumerate(corners)]
+    feed = transit_gtfs.read_feed(_write_feed(tmp_path / "feed.zip", _with_shape(rows, "LOOP")))
 
     shapes, report = transit_gtfs.build_shapes(feed)
 
-    loop = shapes.set_index("shape_id").loc["LOOP"].geometry
-    # one lap: the four corners in order, closed back to the start
-    assert [(round(y, 4), round(x, 4)) for x, y in loop.coords] == [*corners, corners[0]]
-    assert report["shapes_cut_to_one_lap"] == 1
-    # An ordinary out-and-back shape visits each point at most twice and is left alone.
-    assert len(shapes.set_index("shape_id").loc["SH1"].geometry.coords) == 3
+    assert "LOOP" not in shapes["shape_id"].tolist()
+    assert report["shapes_left_out_as_broken"] == 1 and report["shape_ids_left_out_as_broken"] == ["LOOP"]
+    assert sorted(shapes["shape_id"]) == ["SH1", "SH2", "SH3"]  # the others are untouched
+
+
+def test_an_out_and_back_shape_with_doubled_points_is_kept_whole(tmp_path: Path) -> None:
+    """Repeated records of one position are not laps: the return leg stays, and no closing line is added."""
+    out = [(13.70, 100.50), (13.71, 100.50), (13.72, 100.50), (13.73, 100.50), (13.74, 100.50)]
+    path = out + out[-2::-1]  # A B C D E D C B A
+    rows = [f"BACK,{lat},{lon},{i * 2 + extra + 1}" for i, (lat, lon) in enumerate(path) for extra in (0, 1)]
+    feed = transit_gtfs.read_feed(_write_feed(tmp_path / "feed.zip", _with_shape(rows, "BACK")))
+
+    shapes, report = transit_gtfs.build_shapes(feed)
+
+    line = shapes.set_index("shape_id").loc["BACK"].geometry
+    assert [(round(y, 2), round(x, 2)) for x, y in line.coords] == path  # doubles collapsed, order kept
+    assert report["shapes_left_out_as_broken"] == 0
+
+
+def test_a_one_way_shape_with_each_point_recorded_four_times_is_kept_open(tmp_path: Path) -> None:
+    way = [(13.70, 100.50), (13.71, 100.50), (13.72, 100.50)]
+    rows = [f"SLOW,{lat},{lon},{i * 4 + extra + 1}" for i, (lat, lon) in enumerate(way) for extra in range(4)]
+    feed = transit_gtfs.read_feed(_write_feed(tmp_path / "feed.zip", _with_shape(rows, "SLOW")))
+
+    shapes, report = transit_gtfs.build_shapes(feed)
+
+    line = shapes.set_index("shape_id").loc["SLOW"].geometry
+    assert [(round(y, 2), round(x, 2)) for x, y in line.coords] == way  # not closed back to its start
+    assert report["shapes_left_out_as_broken"] == 0
+
+
+def test_identifiers_that_look_like_missing_values_are_read_as_text(tmp_path: Path) -> None:
+    """"NA" and "null" are legal GTFS identifiers; a CSV reader's default would turn them into blanks."""
+    tables = {
+        "stops.txt": "stop_id,stop_name,stop_lat,stop_lon\nNA,North Avenue,13.72,100.50\nnull,Null Road,13.73,100.51\n",
+        "routes.txt": "route_id,agency_id,route_type\nNA,N/A,3\n",
+        "trips.txt": "route_id,trip_id,shape_id\nNA,null,NA\nNA,T2,\n",
+        "stop_times.txt": "trip_id,stop_id\nnull,NA\nnull,null\n",
+        "shapes.txt": "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nNA,13.72,100.50,1\nNA,13.73,100.51,2\n",
+    }
+    feed = transit_gtfs.read_feed(_write_feed(tmp_path / "feed.zip", tables))
+
+    stops, _ = transit_gtfs.build_stops(feed)
+    shapes, report = transit_gtfs.build_shapes(feed)
+
+    assert stops.set_index("stop_id")["modes"].to_dict() == {"NA": "bus", "null": "bus"}
+    assert shapes["shape_id"].tolist() == ["NA"] and shapes["route_ids"].tolist() == ["NA"]
+    assert report["trips_without_a_shape"] == 1  # trip T2 names no shape, so its run is in no route length
+
+
+def test_a_table_named_twice_or_packed_with_an_unusual_method_is_refused(tmp_path: Path) -> None:
+    twice = tmp_path / "twice.zip"
+    with zipfile.ZipFile(twice, "w") as feed:
+        for name, text in TABLES.items():
+            feed.writestr(name, text)
+        with pytest.warns(UserWarning):
+            feed.writestr("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\nX,Second copy,0,0\n")
+    with pytest.raises(ValueError, match="more than once"):
+        transit_gtfs.read_feed(twice)
+
+    packed = tmp_path / "packed.zip"
+    with zipfile.ZipFile(packed, "w", compression=zipfile.ZIP_BZIP2) as feed:
+        for name, text in TABLES.items():
+            feed.writestr(name, text)
+    with pytest.raises(ValueError, match="compress"):
+        transit_gtfs.read_feed(packed)
 
 
 def test_only_the_named_tables_at_the_top_of_the_zip_are_opened(tmp_path: Path) -> None:
@@ -196,6 +265,18 @@ def test_load_staged_checks_both_files_against_their_record(tmp_path: Path) -> N
         transit_gtfs.load_staged(out_dir)
     with pytest.raises(FileNotFoundError, match="stage_transit_gtfs"):
         transit_gtfs.load_staged(tmp_path / "missing")
+
+
+def test_load_staged_refuses_tables_staged_from_another_source(tmp_path: Path) -> None:
+    feed_path = _write_feed(tmp_path / "feed.zip")
+    out_dir = tmp_path / "staged"
+    transit_gtfs.stage(feed_path=feed_path, out_dir=out_dir, registry=_registry(feed_path))
+    record = read_json(out_dir / "provenance.json")
+    record["source_id"] = "some-other-feed"
+    (out_dir / "provenance.json").write_text(json.dumps(record), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="another source"):
+        transit_gtfs.load_staged(out_dir)
 
 
 def test_the_project_registry_holds_the_feed_as_a_pinned_permitted_source() -> None:
