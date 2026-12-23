@@ -192,3 +192,32 @@ def test_agreement_build_reports_coverage_with_and_without_the_reference(tmp_pat
     assert report["footprints_over_several_reference_buildings"] == 1
     assert report["of_those_with_differing_storeys"] == 0
     assert report["footprint_source"]["source_id"] == "made-up-osm"
+
+
+# --------------------------------------------------------------------------
+# which tracked configurations name the source (North, 24 December 2026)
+# --------------------------------------------------------------------------
+
+CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
+
+
+def test_the_city_configuration_names_the_bma_storey_source() -> None:
+    from bkkflow.sources.registry import load_registry
+
+    city = read_json(CONFIG_DIR / "pilot.city.json")
+
+    assert bma_buildings.configured_source_id(city) == bma_buildings.SOURCE_ID
+    assert city["building_storeys"]["decided_by"] == "North"
+    # The source it names is usable through the permitted gate only, and is pinned.
+    source = load_registry().get(bma_buildings.SOURCE_ID)
+    assert source.is_usable and not source.is_approved
+    assert set(source.raw["input_sha256"]) == set(bma_buildings.PINNED_INPUTS)
+
+
+def test_no_pilot_configuration_names_a_storey_source() -> None:
+    """The released pilot areas keep their inputs; only the city run was switched on."""
+    pilots = [CONFIG_DIR / "pilot.json", *sorted((CONFIG_DIR / "pilots").glob("*.json"))]
+
+    assert len(pilots) >= 5
+    for path in pilots:
+        assert bma_buildings.configured_source_id(read_json(path)) is None, path.name
