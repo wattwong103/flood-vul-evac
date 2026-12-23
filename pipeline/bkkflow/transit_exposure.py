@@ -84,6 +84,17 @@ def segment_shapes(
     return frame
 
 
+def _inside(polygon: Any, points: np.ndarray) -> np.ndarray:
+    """Which points lie in or on the polygon.
+
+    The polygon is prepared first. Unprepared, a boundary of a few thousand
+    vertices tested against half a million points takes minutes; prepared, it
+    takes a fraction of a second.
+    """
+    shapely.prepare(polygon)
+    return shapely.intersects(polygon, points)
+
+
 def _points_in_mask(xs: np.ndarray, ys: np.ndarray, source_crs: Any, masked: Any, reach: int) -> np.ndarray:
     """Whether the mask is water within ``reach`` pixels of each point."""
     mask, transform, mask_crs = masked
@@ -109,7 +120,7 @@ def flag_satellite_stops(
     """
     flagged = stops.to_crs(analysis_crs).copy()
     xs, ys = flagged.geometry.x.to_numpy(), flagged.geometry.y.to_numpy()
-    flagged["in_area"] = [bool(value) for value in shapely.intersects(area, flagged.geometry.to_numpy())]
+    flagged["in_area"] = [bool(value) for value in _inside(area, flagged.geometry.to_numpy())]
     for year in years:
         masked = observed_evac.water_mask(year)
         flagged[f"wet_{year}"] = _points_in_mask(xs, ys, analysis_crs, masked, reach=0) & flagged["in_area"]
@@ -124,7 +135,7 @@ def flag_satellite_segments(
     """Add ``wet_<year>`` and ``in_area`` to route segments, using the road screening's line sampling."""
     flagged = segments.copy()
     middles = shapely.line_interpolate_point(flagged.geometry.to_numpy(), 0.5, normalized=True)
-    flagged["in_area"] = shapely.intersects(area, middles)
+    flagged["in_area"] = _inside(area, middles)
     for year in years:
         wet = observed_evac.edges_in_water(flagged, year, samples_per_edge=SEGMENT_SAMPLES)
         flagged[f"wet_{year}"] = wet & flagged["in_area"].to_numpy()
@@ -202,7 +213,7 @@ def _area_of(points: np.ndarray, areas: gpd.GeoDataFrame) -> list[str | None]:
     """The area each point lies in, or None."""
     area_ids: list[str | None] = [None] * len(points)
     for area_id, area in zip(areas["area_id"], areas.geometry):
-        for position in np.flatnonzero(shapely.intersects(area, points)):
+        for position in np.flatnonzero(_inside(area, points)):
             area_ids[position] = area_id
     return area_ids
 
@@ -215,13 +226,17 @@ def _mapped_flags(
     ``clipped_for_year`` holds one year's extent per area, already cut to that area.
     """
     flags: list[bool | None] = [None if area_id is None else False for area_id in area_ids]
+    areas = np.array(area_ids, dtype=object)
     for area_id, extent in zip(clipped_for_year["area_id"], clipped_for_year.geometry):
-        wet = np.zeros(len(area_ids), dtype=bool)
+        # Only what lies in this area is tested against this area's extent.
+        members = np.flatnonzero(areas == area_id)
+        if not len(members):
+            continue
+        wet = np.zeros(len(members), dtype=bool)
         for points in samples:
-            wet |= shapely.intersects(extent, points)
-        for position in np.flatnonzero(wet):
-            if area_ids[position] == area_id:
-                flags[position] = True
+            wet |= _inside(extent, points[members])
+        for position in members[wet]:
+            flags[position] = True
     return flags
 
 
