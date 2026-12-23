@@ -458,7 +458,9 @@ The model has no transit mode and none of this adds one.
   satellite water citywide for 2010, 2011, 2012 and 2020, and the mapped flood
   extents for 2006, 2010 and 2011 inside the four pilot areas only. The 2011
   mapped extent outside the pilots stays held out (BKK-053 D1).
-- Report ferry piers and stops wet in every year apart from the rest.
+- Report ferry piers on their own row, and water present in every year
+  (bridges, canal crossings) apart from water present in some years only.
+- Route length in water is summed from samples 25 m apart along each shape.
 - Evidence: `data/curated/city/transit_flood_exposure.json`; method and limits
   in [`docs/TRANSIT_EXPOSURE.md`](docs/TRANSIT_EXPOSURE.md). It is location in
   observed water, not a model of service disruption.
