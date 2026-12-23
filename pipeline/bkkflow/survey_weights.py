@@ -6,17 +6,26 @@ them, and re-weighted so each province, sex and age band counts in proportion
 to its population.
 
 A person's weight is their cell's population divided by the people in the
-cell. Three things are reported rather than hidden:
+cell. What the weighting does with a cell it cannot weight well is reported,
+not hidden:
 
-* a cell with too few respondents is merged with the next age band, and the
-  merge is listed;
-* a population cell nobody answered for is listed as uncovered and nobody's
-  weight is stretched to stand for it;
-* the effective sample size says what the unequal weights cost.
+* an age band nobody answered for is listed as uncovered. It is never folded
+  into a neighbour, so nobody's weight is stretched to stand for it;
+* an age band with too few respondents joins the next band that has people,
+  and the merge is listed. People in a merged cell share one weight, so the
+  merge does not correct the age mix inside it;
+* a group still too small after merging gets no weight at all and is listed
+  as thin: a handful of people cannot stand for a province, and their weight
+  divided into the public population would give their number away;
+* the effective sample size says what the unequal weights cost. It does not
+  allow for people being sampled in households.
 
-Weighting corrects the sample's age, sex and province mix. It cannot correct
-for who agreed to answer within a cell: if car owners answered more readily
-than their neighbours of the same age and sex, that lean remains.
+No weight and no count below the minimum is reported.
+
+Weighting corrects the sample's age, sex and province mix. It does not correct
+anything else: household vehicle ownership, and so the vehicle-access, mode and
+distance targets, may carry the sample's lean in both the raw and the
+re-weighted column.
 """
 
 from __future__ import annotations
@@ -65,14 +74,17 @@ def age_band(age: Any) -> str | None:
 
 
 def _merge_thin_bands(counts: list[int], minimum_cell: int) -> list[list[int]]:
-    """Group consecutive age bands so each group holds at least ``minimum_cell`` people.
+    """Group the age bands that have respondents so each group holds ``minimum_cell`` people.
 
-    Bands are taken in order and joined to the next until the group is large
-    enough. A last group left too small joins the one before it.
+    Bands nobody answered for are left out entirely. The rest are taken in
+    order and joined to the next until the group is large enough. A last group
+    left too small joins the one before it.
     """
     groups: list[list[int]] = []
     current: list[int] = []
-    for index, _ in enumerate(counts):
+    for index, count in enumerate(counts):
+        if count == 0:
+            continue
         current.append(index)
         if sum(counts[i] for i in current) >= minimum_cell:
             groups.append(current)
@@ -111,6 +123,9 @@ def post_stratify(
     if (pd.to_numeric(margins["population"], errors="coerce") < 0).any():
         raise ValueError("population margins hold a negative population")
     labels = [label for label, _, _ in AGE_BANDS]
+    unknown_bands = sorted(set(margins["age_band"].astype(str)) - set(labels))
+    if unknown_bands:
+        raise ValueError(f"population margins hold an unknown age band: {', '.join(unknown_bands)}")
     population = (
         margins.assign(population=pd.to_numeric(margins["population"], errors="coerce").fillna(0.0))
         .groupby(["province_code", "sex", "age_band"])["population"].sum()
@@ -133,24 +148,26 @@ def post_stratify(
     merged: list[dict[str, Any]] = []
     uncovered: list[dict[str, Any]] = []
     thin: list[dict[str, Any]] = []
+    people_in_thin_cells = 0
     covered_population = 0.0
     for province in sorted(provinces):
         for sex in sexes:
             counts = [int(respondents.get((province, sex, label), 0)) for label in labels]
             totals = [float(population.get((province, sex, label), 0.0)) for label in labels]
+            where = {"province_code": int(province), "sex": sex}
+            for index, label in enumerate(labels):
+                if counts[index] == 0 and totals[index] > 0:
+                    uncovered.append({**where, "age_bands": [label], "population": totals[index]})
             for group in _merge_thin_bands(counts, minimum_cell):
                 bands = [labels[i] for i in group]
                 people_in_group = sum(counts[i] for i in group)
                 population_in_group = sum(totals[i] for i in group)
-                where = {"province_code": int(province), "sex": sex, "age_bands": bands}
-                if people_in_group == 0:
-                    if population_in_group > 0:
-                        uncovered.append({**where, "population": population_in_group})
-                    continue
                 if people_in_group < minimum_cell:
-                    thin.append({**where, "respondents": people_in_group})
-                elif len(group) > 1:
-                    merged.append({**where, "respondents": people_in_group})
+                    thin.append({**where, "age_bands": bands, "population": population_in_group})
+                    people_in_thin_cells += people_in_group
+                    continue
+                if len(group) > 1:
+                    merged.append({**where, "age_bands": bands})
                 covered_population += population_in_group
                 members = frame[
                     (frame["province_code"] == province) & (frame["sex"] == sex) & frame["age_band"].isin(bands)
@@ -169,6 +186,7 @@ def post_stratify(
         "age_bands": labels,
         "minimum_cell": int(minimum_cell),
         "persons_weighted": int(len(series)),
+        "persons_in_thin_cells": people_in_thin_cells,
         "persons_outside_frame": {
             "age_under_5_or_missing": int(no_age.sum()),
             "sex_missing": int(no_sex.sum()),
@@ -181,7 +199,5 @@ def post_stratify(
         "uncovered_cells": uncovered,
         "thin_cells": thin,
         "effective_sample_size": round(float(series.sum()) ** 2 / squared, 2) if squared else 0.0,
-        "largest_weight": float(series.max()) if len(series) else None,
-        "smallest_weight": float(series.min()) if len(series) else None,
     }
     return series, report
