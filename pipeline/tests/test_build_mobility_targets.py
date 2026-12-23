@@ -84,11 +84,15 @@ def test_provenance_masks_every_count_under_the_floor(tmp_path: Path) -> None:
             return [n for v in value.values() for n in numbers(v)]
         if isinstance(value, list):
             return [n for v in value for n in numbers(v)]
-        return [value] if isinstance(value, (int, float)) and not isinstance(value, bool) else []
+        return [value] if isinstance(value, int) and not isinstance(value, bool) else []
 
     small = [n for section in ("readers", "weighting") for n in numbers(provenance[section]) if 0 < n < 20]
     assert small == []  # the fixtures hold a handful of people; none of their counts may show
+    assert provenance["weighting"]["btds_2021"]["effective_sample_size"] == "under 20"  # it tracks the count
     assert provenance["readers"]["btds_2021"]["persons"] == "under 20"
+    # Only counts of people are masked. A share or a population is not a count of respondents.
+    assert provenance["weighting"]["btds_2021"]["coverage_share"] == pytest.approx(1.0)
+    assert provenance["weighting"]["btds_2021"]["population_total"] == pytest.approx(20000.0)
     assert provenance["readers"]["btds_2021"]["unmapped_mode_codes"] == 0  # a zero identifies nobody
 
 
