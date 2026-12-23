@@ -284,8 +284,28 @@ def test_load_staged_says_when_nothing_is_staged(tmp_path: Path) -> None:
         bma_buildings.load_staged(tmp_path / "missing")
 
 
-def test_command_line_stages_with_the_project_registry(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_command_line_stages_the_files_the_registry_allows(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import stage_bma_buildings
+
+    polygons_path, table_path = _write_source(tmp_path)
+    out_dir = tmp_path / "staged"
+    monkeypatch.setattr(bma_buildings, "load_registry", _registry)  # a registry for the made-up files
+
+    code = stage_bma_buildings.main(
+        ["--polygons", str(polygons_path), "--table", str(table_path), "--out-dir", str(out_dir)]
+    )
+
+    assert code == 0
+    assert '"rows": 3' in capsys.readouterr().out
+    assert (out_dir / "buildings.parquet").is_file()
+
+
+def test_command_line_refuses_files_the_project_registry_does_not_pin(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     import stage_bma_buildings
 
     polygons_path, table_path = _write_source(tmp_path)
@@ -295,9 +315,9 @@ def test_command_line_stages_with_the_project_registry(tmp_path: Path, capsys: p
         ["--polygons", str(polygons_path), "--table", str(table_path), "--out-dir", str(out_dir)]
     )
 
-    assert code == 0
-    assert '"rows": 3' in capsys.readouterr().out
-    assert (out_dir / "buildings.parquet").is_file()
+    assert code == 1
+    assert "different files" in capsys.readouterr().err
+    assert not (out_dir / "buildings.parquet").exists()
 
 
 def test_command_line_reports_a_missing_file_without_a_traceback(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -309,3 +329,101 @@ def test_command_line_reports_a_missing_file_without_a_traceback(tmp_path: Path,
 
     assert code == 1
     assert "staging failed" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------
+# handing the staged reference to a run
+# --------------------------------------------------------------------------
+
+
+def _staged(tmp_path: Path) -> tuple[Path, SourceRegistry]:
+    """Stage the made-up source and return a registry that pins its two files."""
+    polygons_path, table_path = _write_source(tmp_path)
+    out_dir = tmp_path / "staged"
+    bma_buildings.stage(polygons_path=polygons_path, table_path=table_path, out_dir=out_dir, registry=_registry())
+    pinned = _registry_payload("permitted")
+    pinned["sources"][0]["input_sha256"] = {
+        "polygons": sha256_file(polygons_path),
+        "table": sha256_file(table_path),
+    }
+    return out_dir, SourceRegistry(pinned)
+
+
+def _registry_payload(status: str) -> dict:
+    return {
+        "registry_version": "test",
+        "country": "Thailand",
+        "sources": [
+            {
+                "source_id": bma_buildings.SOURCE_ID,
+                "agency": "Test agency",
+                "licence": "No written licence on file",
+                "attribution": "Test agency",
+                "permission_basis": "Made-up fixture permission.",
+                "status": status,
+            }
+        ],
+    }
+
+
+def test_a_run_configuration_names_the_storey_source_or_none() -> None:
+    assert bma_buildings.configured_source_id({"building_storeys": {"source_id": "x"}}) == "x"
+    assert bma_buildings.configured_source_id({"aoi": {}}) is None
+    assert bma_buildings.configured_source_id({"building_storeys": None}) is None
+
+
+def test_reference_for_run_returns_storeys_and_a_manifest_entry(tmp_path: Path) -> None:
+    staged_dir, registry = _staged(tmp_path)
+
+    reference, entry = bma_buildings.reference_for_run(
+        bma_buildings.SOURCE_ID, registry=registry, staged_dir=staged_dir
+    )
+
+    assert sorted(reference["storeys"].tolist()) == [1.0, 2.0, 4.0]
+    assert {"storeys", "use_code", "material_code", "geometry"} <= set(reference.columns)
+    assert set(entry) == {"source_id", "retrieved_at", "content_sha256", "licence_snapshot", "request_parameters"}
+    assert entry["source_id"] == bma_buildings.SOURCE_ID
+    assert entry["content_sha256"] == sha256_file(staged_dir / "buildings.parquet")
+    assert "No written licence on file" in entry["licence_snapshot"]
+    assert entry["request_parameters"]["role"] == "building_storeys"
+    assert entry["request_parameters"]["permission_basis"] == "Made-up fixture permission."
+
+
+def test_reference_for_run_refuses_a_reference_staged_from_other_files(tmp_path: Path) -> None:
+    staged_dir, _ = _staged(tmp_path)
+    other = _registry_payload("permitted")
+    other["sources"][0]["input_sha256"] = {"polygons": "a" * 64, "table": "b" * 64}
+
+    with pytest.raises(ValueError, match="different files"):
+        bma_buildings.reference_for_run(
+            bma_buildings.SOURCE_ID, registry=SourceRegistry(other), staged_dir=staged_dir
+        )
+
+
+def test_reference_for_run_needs_the_registry_to_pin_the_input_files(tmp_path: Path) -> None:
+    staged_dir, _ = _staged(tmp_path)
+
+    with pytest.raises(ValueError, match="input_sha256"):
+        bma_buildings.reference_for_run(
+            bma_buildings.SOURCE_ID, registry=_registry(), staged_dir=staged_dir
+        )
+
+
+def test_reference_for_run_refuses_an_unknown_or_disallowed_source(tmp_path: Path) -> None:
+    staged_dir, registry = _staged(tmp_path)
+
+    with pytest.raises(ValueError, match="not a building storey source"):
+        bma_buildings.reference_for_run("osm-thailand-geofabrik", registry=registry, staged_dir=staged_dir)
+    with pytest.raises(LicenceGateError):
+        bma_buildings.reference_for_run(
+            bma_buildings.SOURCE_ID, registry=_registry("verify"), staged_dir=staged_dir
+        )
+
+
+def test_the_project_registry_pins_the_two_bma_input_files() -> None:
+    from bkkflow.sources.registry import load_registry
+
+    pins = load_registry().get(bma_buildings.SOURCE_ID).raw["input_sha256"]
+
+    assert set(pins) == {"polygons", "table"}
+    assert all(len(value) == 64 for value in pins.values())

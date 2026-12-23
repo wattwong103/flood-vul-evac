@@ -1,0 +1,133 @@
+"""A pilot run that names the BMA storey source carries it end to end.
+
+The source is opt-in: a run without ``building_storeys`` in its configuration
+is covered by test_pilot_publication and must not change.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import geopandas as gpd
+import pandas as pd
+import pytest
+from shapely.geometry import box
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from bkkflow import runner  # noqa: E402
+from bkkflow.sources import bma_buildings  # noqa: E402
+from bkkflow.sources.registry import SourceRegistry  # noqa: E402
+from bkkflow.util import DATA_DIR, read_json, sha256_file, write_json  # noqa: E402
+from test_pilot_publication import pilot_inputs  # noqa: E402,F401  (pytest fixture)
+
+PILOT = "khlong-san-district"
+
+
+def _stage_reference(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    """Reference buildings under the fixture pilot's first two footprints only."""
+    footprints = gpd.GeoSeries(
+        [box(x, 13.7201, x + 0.0001, 13.7202) for x in (100.500, 100.501)], crs=4326
+    ).to_crs("EPSG:32647")
+    source = tmp_path / "bma_source"
+    source.mkdir()
+    gpd.GeoDataFrame(geometry=footprints).to_file(source / "polygons.shp")
+    pd.DataFrame(
+        {
+            "BL_NSTOREY": [2, 5],
+            "BL_USE": ["1100", "4120"],
+            "BL_MATL": ["1", "2"],
+            "BL_DISTRIC": ["made-up", "made-up"],
+            "Shape_Area": footprints.area.to_numpy(),
+            "xcoord": footprints.centroid.x.to_numpy(),
+            "ycoord": footprints.centroid.y.to_numpy(),
+        }
+    ).to_csv(source / "table.csv", index=False, encoding="utf-8-sig")
+    staged = tmp_path / "staged_bma"
+    pins = {"polygons": sha256_file(source / "polygons.shp"), "table": sha256_file(source / "table.csv")}
+    bma_buildings.stage(
+        polygons_path=source / "polygons.shp", table_path=source / "table.csv",
+        out_dir=staged, registry=_registry_pinning(pins),
+    )
+    return staged, pins
+
+
+def _registry_pinning(pins: dict[str, str]) -> SourceRegistry:
+    payload = read_json(DATA_DIR / "source-registry.json")
+    for item in payload["sources"]:
+        if item["source_id"] == bma_buildings.SOURCE_ID:
+            item["input_sha256"] = pins
+    return SourceRegistry(payload)
+
+
+def _name_the_source(tmp_path: Path) -> None:
+    config = tmp_path / "config" / "pilots" / f"{PILOT}.json"
+    pilot = read_json(config)
+    pilot["building_storeys"] = {"source_id": bma_buildings.SOURCE_ID}
+    write_json(config, pilot)
+
+
+def test_pilot_naming_the_storey_source_publishes_it(pilot_inputs, tmp_path, monkeypatch):  # noqa: F811
+    staged, pins = _stage_reference(tmp_path)
+    _name_the_source(tmp_path)
+    monkeypatch.setattr(bma_buildings, "STAGED_PATH", staged)
+    monkeypatch.setattr(runner, "load_registry", lambda: _registry_pinning(pins))
+
+    result = runner.execute_run(pilot_id=PILOT, flood_enabled=False, max_agents=10)
+
+    run = Path(result["run_dir"])
+    assert result["validation_passed"]
+    manifest = read_json(run / "manifest.json")
+    assert runner.manifest_module.validate_manifest(manifest) == []
+    versions = {source["source_id"]: source for source in manifest["source_versions"]}
+    assert set(versions) == {
+        "geofabrik-thailand-osm-20261009",
+        "worldpop-global-2000-2020-tha-100m",
+        bma_buildings.SOURCE_ID,
+    }
+    storeys = versions[bma_buildings.SOURCE_ID]
+    assert storeys["content_sha256"] == sha256_file(staged / "buildings.parquet")
+    assert storeys["request_parameters"]["role"] == "building_storeys"
+    assert storeys["request_parameters"]["input_sha256"] == pins
+
+    table = pd.read_parquet(run / "buildings.parquet").set_index("osm_id")
+    assert table.loc["101", "bma_storeys"] == 2.0
+    assert table.loc["102", "bma_storeys"] == 5.0
+    assert pd.isna(table.loc["103", "bma_storeys"])  # no reference building there
+    # The fixture footprints carry a tagged height, which still outranks storeys.
+    assert (table["height_source"] == "osm_height").all()
+    warnings = " ".join(read_json(run / "run_state.json").get("warnings", []) + manifest.get("warnings", []))
+    assert "BMA" in warnings and "3.0 m" in warnings
+
+
+def test_pilot_refuses_a_reference_staged_from_other_files(pilot_inputs, tmp_path, monkeypatch):  # noqa: F811
+    staged, _ = _stage_reference(tmp_path)
+    _name_the_source(tmp_path)
+    monkeypatch.setattr(bma_buildings, "STAGED_PATH", staged)
+    monkeypatch.setattr(
+        runner, "load_registry", lambda: _registry_pinning({"polygons": "a" * 64, "table": "b" * 64})
+    )
+
+    with pytest.raises(ValueError, match="different files"):
+        runner.execute_run(pilot_id=PILOT, flood_enabled=False, max_agents=10)
+
+
+def test_pilot_naming_the_source_fails_when_nothing_is_staged(pilot_inputs, tmp_path, monkeypatch):  # noqa: F811
+    _name_the_source(tmp_path)
+    monkeypatch.setattr(bma_buildings, "STAGED_PATH", tmp_path / "nothing_here")
+
+    with pytest.raises(FileNotFoundError, match="stage_bma_buildings"):
+        runner.execute_run(pilot_id=PILOT, flood_enabled=False, max_agents=10)
+
+
+def test_city_run_takes_its_storey_reference_from_the_same_gate() -> None:
+    import inspect
+
+    from bkkflow import city_runner
+
+    source = inspect.getsource(city_runner.execute_city_run)
+    assert "bma_buildings.configured_source_id(config)" in source
+    assert "bma_buildings.reference_for_run(" in source
+    assert "storey_reference=storey_reference" in source
