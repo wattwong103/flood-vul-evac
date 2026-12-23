@@ -192,3 +192,38 @@ def test_height_check_accepts_reference_storeys_and_still_rejects_an_unknown_lab
 
     table.loc[0, "height_source"] = "made_up_source"
     assert not validate.check_building_heights(table).passed
+
+
+# --------------------------------------------------------------------------
+# agreement between reference storeys and OSM levels
+# --------------------------------------------------------------------------
+
+
+def test_storey_agreement_is_reported_by_osm_level_band() -> None:
+    table = pd.DataFrame(
+        {
+            "bma_storeys": [2.0, 2.0, 3.0, 5.0, 1.0, np.nan, 30.0],
+            "osm_levels": [2.0, 3.0, 3.0, 8.0, np.nan, 4.0, 25.0],
+        }
+    )
+
+    report = buildings.storey_agreement(table)
+
+    # Five footprints carry both values; differences are 0, -1, 0, -3, +5.
+    assert report["compared"] == 5
+    assert report["exact_share"] == pytest.approx(0.4)
+    assert report["within_one_share"] == pytest.approx(0.6)
+    assert report["mean_difference"] == pytest.approx(0.2)
+    bands = {band["osm_levels"]: band for band in report["bands"]}
+    assert list(bands) == ["2", "3", "8-22", "23+"]  # empty bands are left out
+    assert bands["3"] == {
+        "osm_levels": "3", "compared": 2, "exact_share": 0.5, "within_one_share": 1.0, "mean_difference": -0.5,
+    }
+    assert bands["8-22"]["mean_difference"] == pytest.approx(-3.0)
+    assert bands["23+"]["within_one_share"] == 0.0
+
+
+def test_storey_agreement_without_a_reference_compares_nothing() -> None:
+    report = buildings.storey_agreement(pd.DataFrame({"height_levels": [2.0]}))
+
+    assert report == {"compared": 0, "bands": []}

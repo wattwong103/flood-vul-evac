@@ -384,6 +384,49 @@ def height_coverage(buildings: gpd.GeoDataFrame) -> dict[str, Any]:
     return coverage
 
 
+#: OSM level bands for the agreement report: (label, lowest, highest).
+AGREEMENT_BANDS = (
+    ("1", 1, 1),
+    ("2", 2, 2),
+    ("3", 3, 3),
+    ("4", 4, 4),
+    ("5-7", 5, 7),
+    ("8-22", 8, 22),
+    ("23+", 23, None),
+)
+
+
+def storey_agreement(buildings: pd.DataFrame) -> dict[str, Any]:
+    """Compare reference storeys with OSM levels where a footprint has both.
+
+    The difference is reference minus OSM. Both are evidence and neither is
+    ground truth: OSM levels are volunteered, so this reports consistency, not
+    the accuracy of either source.
+    """
+    if not {"bma_storeys", "osm_levels"} <= set(buildings.columns):
+        return {"compared": 0, "bands": []}
+    both = buildings[buildings["bma_storeys"].notna() & buildings["osm_levels"].notna()]
+    if both.empty:
+        return {"compared": 0, "bands": []}
+    levels = both["osm_levels"].astype("float64")
+    difference = both["bma_storeys"].astype("float64") - levels
+
+    def summary(selected: pd.Series) -> dict[str, Any]:
+        return {
+            "compared": int(len(selected)),
+            "exact_share": round(float((selected == 0).mean()), 4),
+            "within_one_share": round(float((selected.abs() <= 1).mean()), 4),
+            "mean_difference": round(float(selected.mean()), 4),
+        }
+
+    bands: list[dict[str, Any]] = []
+    for label, lowest, highest in AGREEMENT_BANDS:
+        in_band = (levels >= lowest) & ((levels <= highest) if highest is not None else True)
+        if in_band.any():
+            bands.append({"osm_levels": label, **summary(difference[in_band])})
+    return {**summary(difference), "bands": bands}
+
+
 def candidate_destinations(buildings: gpd.GeoDataFrame) -> pd.DataFrame:
     """Aggregate building tags into destination attractor classes.
 

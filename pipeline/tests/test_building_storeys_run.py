@@ -131,3 +131,36 @@ def test_city_run_takes_its_storey_reference_from_the_same_gate() -> None:
     assert "bma_buildings.configured_source_id(config)" in source
     assert "bma_buildings.reference_for_run(" in source
     assert "storey_reference=storey_reference" in source
+
+
+def test_agreement_build_reports_coverage_with_and_without_the_reference(tmp_path):
+    import build_storey_agreement
+
+    staged, pins = _stage_reference(tmp_path)
+    curated = tmp_path / "curated_city"
+    (curated / "city").mkdir(parents=True)
+    (curated / "aoi").mkdir()
+    gpd.GeoDataFrame(
+        {"osm_id": ["101", "102", "103"], "building": ["yes"] * 3,
+         "height": [None, None, None], "building:levels": ["2", "3", None]},
+        geometry=[box(x, 13.7201, x + 0.0001, 13.7202) for x in (100.500, 100.501, 100.502)], crs=4326,
+    ).to_parquet(curated / "city" / "buildings.parquet")
+    gpd.GeoDataFrame(geometry=[box(100.4995, 13.7195, 100.5025, 13.7215)], crs=4326).to_parquet(
+        curated / "aoi" / "bangkok-bma.parquet"
+    )
+    write_json(curated / "city" / "provenance.json", {"source_id": "made-up-osm", "content_sha256": "c" * 64})
+
+    report = build_storey_agreement.build(
+        curated_dir=curated, staged_dir=staged, registry=_registry_pinning(pins)
+    )
+
+    # Reference storeys are 2 and 5 under the first two footprints; OSM says 2 and 3.
+    assert report["height_coverage_without_reference"]["coverage_share"] == pytest.approx(2 / 3, abs=1e-4)
+    assert report["height_coverage_with_reference"]["derived_from_bma_storeys"] == 2
+    assert report["height_coverage_with_reference"]["derived_from_levels"] == 0
+    agreement = report["agreement_with_osm_levels"]
+    assert agreement["compared"] == 2
+    assert agreement["exact_share"] == 0.5
+    assert agreement["mean_difference"] == pytest.approx(1.0)
+    assert report["storey_source"]["source_id"] == bma_buildings.SOURCE_ID
+    assert report["footprint_source"]["source_id"] == "made-up-osm"

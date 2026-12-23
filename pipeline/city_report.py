@@ -35,7 +35,7 @@ def _draw_outline(axis, aoi_wgs84) -> None:
 
 
 def _plot_building_evidence(axis, buildings) -> None:
-    for label, colour in (("unknown", "#cbd5e1"), ("osm_building_levels", "#f59e0b"), ("osm_height", "#b91c1c")):
+    for label, colour in (("unknown", "#cbd5e1"), ("bma_storeys", "#2563eb"), ("osm_building_levels", "#f59e0b"), ("osm_height", "#b91c1c")):
         selected = buildings[buildings["height_source"] == label]
         if not selected.empty:
             axis.scatter(selected["centre_x"], selected["centre_y"], s=1.2, c=colour, linewidths=0, label=label)
