@@ -128,11 +128,17 @@ def test_footprint_over_several_reference_buildings_takes_the_one_under_its_inte
     assert table.loc["4", "bma_buildings_inside"] == 0
 
 
+def _match_one(footprint: Polygon, reference: gpd.GeoDataFrame) -> pd.Series:
+    """Match one footprint given in the analysis CRS, so its coordinates stay exact."""
+    return buildings.match_reference_storeys(gpd.GeoSeries([footprint], crs=CRS), reference).iloc[0]
+
+
 def test_interior_point_on_a_shared_wall_takes_the_building_covering_more_of_the_footprint() -> None:
     """Two reference buildings meet exactly under the interior point."""
     third = _footprint(2)
     x0, y0, x1, y1 = third.bounds
     middle = (x0 + x1) / 2
+    assert third.representative_point().x == middle  # the fixture really puts the point on the wall
     reference = gpd.GeoDataFrame(
         {
             "storeys": [3.0, 6.0],
@@ -146,10 +152,10 @@ def test_interior_point_on_a_shared_wall_takes_the_building_covering_more_of_the
         crs=CRS,
     )
 
-    table = _table(reference)
+    matched = _match_one(third, reference)
 
-    assert table.loc["3", "bma_storeys"] == 6.0
-    assert table.loc["3", "bma_use_code"] == "4120"
+    assert matched["bma_storeys"] == 6.0
+    assert matched["bma_use_code"] == "4120"
 
 
 def test_equal_cover_on_a_shared_wall_falls_back_to_reference_order() -> None:
@@ -162,7 +168,7 @@ def test_equal_cover_on_a_shared_wall_falls_back_to_reference_order() -> None:
         crs=CRS,
     )
 
-    assert _table(reference).loc["3", "bma_storeys"] == 3.0
+    assert _match_one(third, reference)["bma_storeys"] == 3.0
 
 
 def test_osm_levels_stay_numeric_when_no_footprint_has_any() -> None:
