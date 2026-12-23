@@ -2,8 +2,8 @@
 
 The surveys are person-level data with no reuse terms on file, so the table
 this writes stays out of git until those terms are confirmed. The builder
-refuses an output directory inside any git work tree, prints no target value,
-and writes no copy of the survey rows.
+refuses an output directory inside any git work tree, refuses when it cannot
+tell, prints no target value, and writes no copy of the survey rows.
 
     python pipeline/build_mobility_targets.py \\
         --btds-2021 <workbook.xlsx> --hts-2017 <workbook.xlsx> \\
@@ -11,8 +11,10 @@ and writes no copy of the survey rows.
         --out-dir <a directory outside any git repository>
 
 Every target appears as the raw sample gives it and, when population margins
-are given, re-weighted to them. A cell with fewer people than the project's
-minimum reported count shows neither its value nor its count.
+are given, re-weighted to them. Both tables then describe the same people:
+those the weighting can place. A cell with fewer people than the project's
+minimum reported count shows neither its value nor its count, and the
+provenance file masks every count below that minimum.
 
 See docs/MOBILITY_TARGETS.md for what each target means.
 """
@@ -39,30 +41,56 @@ from bkkflow.util import ensure_dir, sha256_file, utc_now_iso, write_json  # noq
 SOURCE_IDS = {travel_survey.BTDS_2021: "otp-btds-2021", travel_survey.HTS_2017: "otp-hts-2017"}
 READERS = {travel_survey.BTDS_2021: travel_survey.read_btds_2021, travel_survey.HTS_2017: travel_survey.read_hts_2017}
 #: What a reader of the table must know about each survey before using a number from it.
-SURVEY_NOTES = {
+#: Carried on every row, so a number cannot be lifted without it.
+SURVEY_CAVEATS = {
     travel_survey.BTDS_2021: (
-        "Collected November 2021 to April 2022, during the COVID-19 pandemic. Only trips longer "
-        "than 500 m were recorded. Ages 5 and over."
+        "survey day, November 2021 to April 2022 (pandemic period); only trips over 500 m were "
+        "recorded, so trip rate and trip making are not comparable with a full diary"
     ),
     travel_survey.HTS_2017: (
-        "The respondent's last working day, 2017. Ages 4 to 80. Mode codes and the sex coding "
-        "are read from the blank questionnaire and are assumptions until OTP's code list is seen."
+        "the respondent's last working day, 2017; ages 4 to 80 per the questionnaire; mode codes, "
+        "sex coding and the folding of trip legs are assumptions until OTP's code list is seen"
     ),
 }
 NO_MARGINS = "not computed: no population margins were given"
 TABLE_NAME = "mobility_targets"
+OUTPUT_SUFFIXES = (".csv", ".json", ".provenance.json")
 
 
 def inside_git_work_tree(path: Path) -> bool:
-    """Whether ``path``, or its nearest existing parent, lies in a git work tree."""
+    """Whether ``path``, or its nearest existing parent, lies in a git repository.
+
+    The answer must be certain. A ``.git`` in any parent means yes whatever git
+    says, and when git cannot answer (it refuses a repository it calls "dubious
+    ownership", for one) this raises, because a guess would be a way to write
+    the private table into a repository.
+    """
     probe = path.resolve()
     while not probe.exists():
         probe = probe.parent
+    if any((ancestor / ".git").exists() for ancestor in (probe, *probe.parents)):
+        return True
     result = subprocess.run(
-        ["git", "-C", str(probe), "rev-parse", "--is-inside-work-tree"],
-        capture_output=True, text=True, check=False,
+        ["git", "-C", str(probe), "rev-parse", "--git-dir"], capture_output=True, text=True, check=False,
     )
-    return result.returncode == 0 and result.stdout.strip() == "true"
+    if result.returncode == 0:
+        return True
+    if "not a git repository" in result.stderr.lower():
+        return False
+    raise RuntimeError(
+        f"could not tell whether {probe.name} is inside a git repository; refusing to write a private table there"
+    )
+
+
+def _mask_small(value: Any, minimum: int) -> Any:
+    """Replace every count from 1 to ``minimum`` - 1, at any depth, with a phrase."""
+    if isinstance(value, dict):
+        return {key: _mask_small(item, minimum) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_mask_small(item, minimum) for item in value]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    return f"under {minimum}" if 0 < value < minimum else value
 
 
 def build(
@@ -92,6 +120,11 @@ def build(
     minimum_count = mobility_targets.minimum_reported_count() if minimum_count is None else minimum_count
     margins = pd.read_csv(population) if population is not None else None
 
+    target = out_dir
+    for suffix in OUTPUT_SUFFIXES:
+        if (target / f"{TABLE_NAME}{suffix}").is_symlink():
+            raise ValueError(f"{TABLE_NAME}{suffix} in the output directory is a link; refusing to write through it")
+
     tables: list[pd.DataFrame] = []
     readers: dict[str, Any] = {}
     weighting: dict[str, Any] | str = {} if margins is not None else NO_MARGINS
@@ -103,17 +136,23 @@ def build(
             "source_id": source.source_id, "registry_status": source.status,
         }
         data = READERS[survey](path)
-        readers[survey] = {**data.report, "note": SURVEY_NOTES[survey]}
-        tables.append(mobility_targets.build_targets(data.persons, data.trips, minimum_count=minimum_count))
-        if margins is not None:
+        readers[survey] = {**data.report, "caveat": SURVEY_CAVEATS[survey]}
+        if margins is None:
+            built = [mobility_targets.build_targets(data.persons, data.trips, minimum_count=minimum_count)]
+        else:
             weights, report = survey_weights.post_stratify(data.persons, margins, minimum_cell=minimum_cell)
             weighting[survey] = report  # type: ignore[index]
-            tables.append(
+            # Both tables describe the people the weighting can place. Were the raw
+            # table to hold more, the difference between the two would isolate the rest.
+            equal = pd.Series(1.0, index=weights.index)
+            built = [
+                mobility_targets.build_targets(data.persons, data.trips, weights=equal, minimum_count=minimum_count),
                 mobility_targets.build_targets(
                     data.persons, data.trips, weights=weights, weighting="post_stratified",
                     minimum_count=minimum_count,
-                )
-            )
+                ),
+            ]
+        tables.extend(table.assign(caveat=SURVEY_CAVEATS[survey]) for table in built)
     if population is not None:
         inputs["population"] = {"file": Path(population).name, "sha256": sha256_file(population)}
 
@@ -130,14 +169,19 @@ def build(
         "status": "private: not for publication until the surveys' reuse terms are confirmed",
         "code_identity": {key: identity.get(key) for key in ("git_commit", "source_sha256", "git_status")},
         "inputs": inputs,
-        "readers": readers,
-        "weighting": weighting,
+        "frame": (
+            "raw and re-weighted tables describe the same people: those with an age band, and a home "
+            "province and age band the population margins cover"
+            if margins is not None else "everyone the reader returned; no weighting frame"
+        ),
+        "readers": _mask_small(readers, minimum_count),
+        "weighting": _mask_small(weighting, minimum_count),
         "minimum_reported_count": int(minimum_count),
         "rows": int(len(table)),
         "suppressed_cells": int(table["suppressed"].sum()),
         "disclosure_rule": (
-            "A cell with fewer people than the minimum shows neither value nor count; a lone hidden "
-            "share takes the next smallest with it."
+            "A cell with fewer people than the minimum shows neither value nor count, here and in "
+            "the table; see bkkflow/mobility_targets.py for the rules across linked cells."
         ),
     }
     write_json(target / f"{TABLE_NAME}.provenance.json", provenance)
@@ -164,11 +208,9 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:  # concise CLI boundary; the cause goes to stderr
         print(f"building mobility targets failed: {error}", file=sys.stderr)
         return 1
-    # Counts only. Target values are in the private table, never on the console.
+    # Rows and suppressed cells only. People and trips would give the trip rate by division,
+    # and target values are in the private table, never on the console.
     summary = {key: provenance[key] for key in ("rows", "suppressed_cells", "minimum_reported_count", "status")}
-    summary["readers"] = {
-        survey: {key: report[key] for key in ("persons", "trips")} for survey, report in provenance["readers"].items()
-    }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0
 
