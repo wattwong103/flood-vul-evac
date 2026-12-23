@@ -36,6 +36,19 @@ AGE_BANDS = (
 )
 MARGIN_COLUMNS = ("province_code", "age_band", "sex", "population")
 
+#: The sex value of a population margin that is not split by sex.
+BOTH_SEXES = "all"
+
+#: WorldPop five-year band codes that make up each weighting band. The codes
+#: "00" (under one) and "01" (one to four) are outside the frame.
+WORLDPOP_BANDS = {
+    "5-14": ("05", "10"),
+    "15-24": ("15", "20"),
+    "25-44": ("25", "30", "35", "40"),
+    "45-59": ("45", "50", "55"),
+    "60+": ("60", "65", "70", "75", "80", "85", "90"),
+}
+
 
 def age_band(age: Any) -> str | None:
     """The age band for an age in years, or None outside the weighting frame."""
@@ -72,6 +85,14 @@ def _merge_thin_bands(counts: list[int], minimum_cell: int) -> list[list[int]]:
     return groups
 
 
+def margins_from_age_band_totals(totals: pd.DataFrame) -> pd.DataFrame:
+    """Fold province totals by WorldPop band code into weighting margins for both sexes."""
+    band_of = {code: label for label, codes in WORLDPOP_BANDS.items() for code in codes}
+    framed = totals.assign(age_band=totals["band_code"].astype(str).map(band_of)).dropna(subset=["age_band"])
+    margins = framed.groupby(["province_code", "age_band"], as_index=False)["population"].sum()
+    return margins.assign(sex=BOTH_SEXES)[list(MARGIN_COLUMNS)]
+
+
 def post_stratify(
     persons: pd.DataFrame, margins: pd.DataFrame, *, minimum_cell: int = 20
 ) -> tuple[pd.Series, dict[str, Any]]:
@@ -80,6 +101,9 @@ def post_stratify(
     ``margins`` holds one row per province, age band and sex with its
     population. A person with no age band, no recorded sex, or a home province
     absent from ``margins`` is outside the frame, gets no weight and is counted.
+
+    Margins whose sex is ``"all"`` are not split by sex. People are then
+    weighted by province and age band only, and a missing sex does not matter.
     """
     missing = [column for column in MARGIN_COLUMNS if column not in margins.columns]
     if missing:
@@ -92,11 +116,15 @@ def post_stratify(
         .groupby(["province_code", "sex", "age_band"])["population"].sum()
     )
     provinces = set(margins["province_code"].unique())
+    by_sex = set(margins["sex"].unique()) != {BOTH_SEXES}
+    sexes = ("male", "female") if by_sex else (BOTH_SEXES,)
 
     people = persons[["person_id", "province_code", "age", "sex"]].copy()
+    if not by_sex:
+        people["sex"] = BOTH_SEXES
     people["age_band"] = people["age"].map(age_band)
     no_age = people["age_band"].isna()
-    no_sex = ~no_age & ~people["sex"].isin(["male", "female"])
+    no_sex = ~no_age & ~people["sex"].isin(sexes)
     no_province = ~no_age & ~no_sex & ~people["province_code"].isin(provinces)
     frame = people[~no_age & ~no_sex & ~no_province]
     respondents = frame.groupby(["province_code", "sex", "age_band"]).size()
@@ -107,7 +135,7 @@ def post_stratify(
     thin: list[dict[str, Any]] = []
     covered_population = 0.0
     for province in sorted(provinces):
-        for sex in ("male", "female"):
+        for sex in sexes:
             counts = [int(respondents.get((province, sex, label), 0)) for label in labels]
             totals = [float(population.get((province, sex, label), 0.0)) for label in labels]
             for group in _merge_thin_bands(counts, minimum_cell):
@@ -135,7 +163,9 @@ def post_stratify(
     total = float(population.sum())
     squared = float((series**2).sum())
     report: dict[str, Any] = {
-        "method": "post-stratification by home province, sex and age band",
+        "method": "post-stratification by home province, sex and age band"
+        if by_sex else "post-stratification by home province and age band",
+        "stratified_by_sex": by_sex,
         "age_bands": labels,
         "minimum_cell": int(minimum_cell),
         "persons_weighted": int(len(series)),
