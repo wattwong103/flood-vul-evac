@@ -48,7 +48,7 @@ from .sensitivity import (
     require_baseline_matches_scenario,
     select_run_case,
 )
-from .sources import pilot_stage
+from .sources import bma_buildings, pilot_stage
 from .sources.registry import load_registry
 from .util import (
     CURATED_DIR,
@@ -286,6 +286,17 @@ def execute_run(
     # ---- licence gate ----------------------------------------------------
     required_sources = [bundle.sources["population"], bundle.sources["osm"]]
     registry.require_approved(required_sources)
+    # A storey reference is used only when this pilot's configuration names
+    # one. It is resolved here, with the other source gates, so a missing or
+    # mismatched reference stops the run before any stage is computed.
+    storey_reference = None
+    storey_source = bma_buildings.configured_source_id(pilot)
+    if storey_source:
+        storey_reference, storey_version = bma_buildings.reference_for_run(
+            storey_source, registry=registry
+        )
+        context.source_versions.append(storey_version)
+        context.warn(bma_buildings.RUN_WARNING)
     stage_start = time.time()
     context.record("sources", time.time() - stage_start, rows=len(registry), note="licence gate passed")
 
@@ -473,6 +484,7 @@ def execute_run(
         aoi_frame=aoi_frame,
         analysis_crs=analysis_crs,
         building_version=f"{bundle.versions['buildings']}-{osm_provenance['fetches'][1]['retrieved_at'][:10]}",
+        storey_reference=storey_reference,
     )
     coverage = buildings_module.height_coverage(building_table)
     if coverage.get("coverage_share", 0) < 0.5:

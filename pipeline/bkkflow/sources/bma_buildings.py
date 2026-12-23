@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
+from ..buildings import METRES_PER_LEVEL
 from ..util import STAGED_DIR, ensure_dir, licence_snapshot_text, read_json, sha256_file, utc_now_iso, write_json
 from .registry import SourceRegistry, load_registry
 
@@ -39,6 +40,15 @@ TABLE_COLUMNS = ("BL_NSTOREY", "BL_USE", "BL_MATL", "BL_DISTRIC", "Shape_Area", 
 STAGED_PATH = STAGED_DIR / "bma_buildings"
 REFERENCE_FILE = "buildings.parquet"
 PROVENANCE_FILE = "provenance.json"
+
+#: Said in every run that uses the reference, so a reader of the run alone
+#: knows the height is derived and how old the survey is.
+RUN_WARNING = (
+    "Building storeys come from the BMA building survey, which its landmark buildings date to "
+    f"about 2016-2017. Storeys are converted to height at {METRES_PER_LEVEL} m per storey, a "
+    "scenario assumption, so the height is derived, not measured; a building rebuilt since the "
+    "survey can carry a stale count. Height never makes a building a refuge."
+)
 
 #: A table row describes a polygon only when their footprint areas agree to
 #: this many square metres. On the first 200,000 source rows the areas agreed
@@ -185,6 +195,21 @@ def _file_record(path: Path) -> dict[str, Any]:
     return {"file": path.name, "sha256": sha256_file(path), "bytes": path.stat().st_size}
 
 
+def _check_pinned_inputs(pins: dict[str, str] | None, inputs: dict[str, Any]) -> None:
+    """Raise when the registry pins input files and these are not them."""
+    if not pins:
+        return
+    different = [
+        name for name, expected in pins.items()
+        if (inputs.get(name) or {}).get("sha256") != expected
+    ]
+    if different:
+        raise ValueError(
+            "the BMA building reference comes from different files than the registry records: "
+            + ", ".join(sorted(different))
+        )
+
+
 def _crs_label(crs: Any) -> str:
     epsg = crs.to_epsg()
     return f"EPSG:{epsg}" if epsg else crs.to_wkt()
@@ -204,6 +229,8 @@ def stage(
     """
     source = (registry or load_registry()).require_usable([SOURCE_ID])[0]
     polygons_path, table_path = Path(polygons_path), Path(table_path)
+    inputs = {"polygons": _file_record(polygons_path), "table": _file_record(table_path)}
+    _check_pinned_inputs(source.raw.get("input_sha256"), inputs)
 
     polygons = gpd.read_file(polygons_path)[["geometry"]]
     if polygons.crs is None or not polygons.crs.is_projected:
@@ -220,7 +247,7 @@ def stage(
         "permission_basis": source.raw.get("permission_basis", ""),
         "attribution": source.raw.get("attribution", ""),
         "staged_at": utc_now_iso(),
-        "inputs": {"polygons": _file_record(polygons_path), "table": _file_record(table_path)},
+        "inputs": inputs,
         "columns_read": list(TABLE_COLUMNS),
         "storey_range": [STOREY_MIN, STOREY_MAX],
         "join": report,
@@ -248,3 +275,44 @@ def load_staged(out_dir: str | Path | None = None) -> tuple[gpd.GeoDataFrame, di
     if sha256_file(reference_path) != provenance.get("output", {}).get("sha256"):
         raise ValueError("the staged BMA building reference has changed since it was staged")
     return gpd.read_parquet(reference_path), provenance
+
+
+def configured_source_id(config: dict[str, Any]) -> str | None:
+    """The storey source a run configuration names, or None when it names none."""
+    return (config.get("building_storeys") or {}).get("source_id") or None
+
+
+def reference_for_run(
+    source_id: str,
+    *,
+    registry: SourceRegistry | None = None,
+    staged_dir: str | Path | None = None,
+) -> tuple[gpd.GeoDataFrame, dict[str, Any]]:
+    """Return the staged reference and its manifest ``source_versions`` entry.
+
+    A run gets the reference only when the registry allows the source, pins
+    its two input files, and the staged reference was built from those files.
+    """
+    if source_id != SOURCE_ID:
+        raise ValueError(f"{source_id!r} is not a building storey source")
+    source = (registry or load_registry()).require_usable([source_id])[0]
+    pins = source.raw.get("input_sha256")
+    if not pins:
+        raise ValueError(f"{source_id}: the registry must pin the input files in input_sha256")
+    reference, provenance = load_staged(staged_dir)
+    if provenance.get("source_id") != source_id:
+        raise ValueError("the staged building reference belongs to another source")
+    _check_pinned_inputs(pins, provenance.get("inputs") or {})
+    entry = source.manifest_entry(
+        retrieved_at=provenance["staged_at"],
+        content_sha256=provenance["output"]["sha256"],
+        licence_snapshot=provenance["licence_snapshot"],
+        request_parameters={
+            "role": "building_storeys",
+            "input_sha256": dict(pins),
+            "attribution": source.raw.get("attribution", ""),
+            "permission_basis": source.raw.get("permission_basis", ""),
+            "storey_range": provenance.get("storey_range"),
+        },
+    )
+    return reference[["storeys", "use_code", "material_code", "geometry"]], entry
