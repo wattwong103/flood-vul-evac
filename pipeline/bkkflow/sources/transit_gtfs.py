@@ -48,6 +48,13 @@ OPTIONAL_TABLES = {
 #: No table of a city feed is near this size; a larger member is refused unread.
 MAX_TABLE_BYTES = 500_000_000
 
+#: A shape whose points outnumber its distinct positions by more than this is
+#: going round the same loop again and again. The Namtang feed has one such
+#: shape, a circular bus route drawn about two hundred times over; left as it
+#: is, it adds thousands of kilometres of route that does not exist. An
+#: ordinary out-and-back shape visits a position at most twice.
+REPEATED_LAP_RATIO = 3.0
+
 #: GTFS ``route_type`` -> mode group. The feed codes the BTS Skytrain as 0.
 MODES = {0: "light_rail", 1: "metro", 2: "rail", 3: "bus", 4: "ferry"}
 OTHER_MODE = "other"
@@ -108,6 +115,29 @@ def build_stops(feed: dict[str, pd.DataFrame]) -> tuple[gpd.GeoDataFrame, dict[s
     return frame, {"stops_without_a_position": int((~placed).sum())}
 
 
+def _cut_repeated_laps(points: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Cut a shape that repeats its loop down to one lap, closed back to its start.
+
+    ``points`` is sorted by shape and sequence. Only a shape whose points
+    outnumber its distinct positions by more than ``REPEATED_LAP_RATIO`` is
+    touched; the first visit to each position is kept, in order.
+    """
+    position = points["lon"].round(7).astype(str) + "," + points["lat"].round(7).astype(str)
+    by_shape = position.groupby(points["shape_id"])
+    repeated = by_shape.size() / by_shape.nunique() > REPEATED_LAP_RATIO
+    looping = set(repeated[repeated].index)
+    if not looping:
+        return points, 0
+    in_loop = points["shape_id"].isin(looping)
+    first_visits = points[in_loop][~position[in_loop].groupby(points.loc[in_loop, "shape_id"]).transform(
+        lambda values: values.duplicated()
+    )]
+    closing = first_visits.groupby("shape_id").head(1).copy()
+    closing["sequence"] = first_visits.groupby("shape_id")["sequence"].max().reindex(closing["shape_id"]).to_numpy() + 1
+    trimmed = pd.concat([points[~in_loop], first_visits, closing], ignore_index=True)
+    return trimmed.sort_values(["shape_id", "sequence"], kind="stable"), len(looping)
+
+
 def build_shapes(feed: dict[str, pd.DataFrame]) -> tuple[gpd.GeoDataFrame, dict[str, int]]:
     """One line per shape, with the routes and mode that run on it. Shapes no trip uses are left out."""
     points = feed["shapes"].copy()
@@ -118,6 +148,7 @@ def build_shapes(feed: dict[str, pd.DataFrame]) -> tuple[gpd.GeoDataFrame, dict[
     sizes = points.groupby("shape_id").size()
     too_short = int((sizes < 2).sum())
     points = points[points["shape_id"].isin(sizes[sizes >= 2].index)]
+    points, laps_cut = _cut_repeated_laps(points)
     shape_ids, starts = np.unique(points["shape_id"].to_numpy(), return_index=True)
     lines = shapely.linestrings(
         points[["lon", "lat"]].to_numpy(), indices=np.repeat(np.arange(len(shape_ids)), np.diff([*starts, len(points)]))
@@ -132,7 +163,11 @@ def build_shapes(feed: dict[str, pd.DataFrame]) -> tuple[gpd.GeoDataFrame, dict[
     frame = frame.merge(used, left_on="shape_id", right_index=True, how="inner")
     # A shape nearly always carries one mode; one that carries several is labelled as such.
     frame["mode"] = np.where(frame["modes"].str.contains("|", regex=False), "mixed", frame["modes"])
-    report = {"shapes_with_fewer_than_two_points": too_short, "shapes_used_by_no_trip": int(len(shape_ids) - len(frame))}
+    report = {
+        "shapes_with_fewer_than_two_points": too_short,
+        "shapes_used_by_no_trip": int(len(shape_ids) - len(frame)),
+        "shapes_cut_to_one_lap": laps_cut,
+    }
     return frame[["shape_id", "route_ids", "agencies", "mode", "geometry"]].reset_index(drop=True), report
 
 
