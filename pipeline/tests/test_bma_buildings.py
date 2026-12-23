@@ -1,0 +1,150 @@
+"""Tests for staging the BMA building footprints and storeys.
+
+The source ships polygons without attributes and an attribute table in another
+row order, so the join is by location and footprint area. Every fixture here is
+made up; no real building record is used.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from bkkflow.sources import bma_buildings  # noqa: E402
+
+
+# --------------------------------------------------------------------------
+# storey cleaning
+# --------------------------------------------------------------------------
+
+
+def test_clean_storeys_keeps_one_to_one_hundred_and_nulls_the_rest() -> None:
+    raw = pd.Series([1, 2, 0, 9998, 100, 101, None, 88])
+
+    storeys, counts = bma_buildings.clean_storeys(raw)
+
+    assert storeys.tolist()[:2] == [1.0, 2.0]
+    assert storeys.isna().tolist() == [False, False, True, True, False, True, True, False]
+    assert storeys.iloc[4] == 100.0 and storeys.iloc[7] == 88.0
+    assert counts == {"usable": 4, "zero": 1, "out_of_range": 2, "missing": 1}
+
+
+def test_clean_storeys_never_invents_a_value_for_text() -> None:
+    storeys, counts = bma_buildings.clean_storeys(pd.Series(["3", "n/a", ""]))
+
+    assert storeys.iloc[0] == 3.0
+    assert storeys.iloc[1:].isna().all()
+    assert counts == {"usable": 1, "zero": 0, "out_of_range": 0, "missing": 2}
+
+
+# --------------------------------------------------------------------------
+# joining polygons to the attribute table
+# --------------------------------------------------------------------------
+
+import geopandas as gpd  # noqa: E402
+from shapely.geometry import Polygon, box  # noqa: E402
+
+CRS = "EPSG:32647"
+
+# An L-shaped footprint: its centroid lies outside the shape, as happens with
+# real concave buildings. Area = 20 x 2 + 2 x 18 = 76 m2.
+L_SHAPE = Polygon([(40, 0), (60, 0), (60, 2), (42, 2), (42, 20), (40, 20)])
+
+
+def _polygons() -> gpd.GeoDataFrame:
+    return gpd.GeoDataFrame(
+        geometry=[
+            box(0, 0, 10, 10),  # 0: square, 100 m2
+            box(20, 0, 30, 5),  # 1: rectangle, 50 m2
+            L_SHAPE,  # 2: concave, 76 m2
+            box(100, 100, 104, 104),  # 3: no table row describes it
+        ],
+        crs=CRS,
+    )
+
+
+def _table() -> pd.DataFrame:
+    """Rows in a different order from the polygons, as in the source."""
+    centroid = L_SHAPE.centroid
+    return pd.DataFrame(
+        [
+            # the concave building: coordinate is the centroid, outside the shape
+            {"BL_NSTOREY": 4, "BL_USE": "4120", "BL_MATL": "1", "BL_DISTRIC": "c", "Shape_Area": 76.0, "xcoord": centroid.x, "ycoord": centroid.y},
+            # the rectangle
+            {"BL_NSTOREY": 2, "BL_USE": "1100", "BL_MATL": "2", "BL_DISTRIC": "b", "Shape_Area": 50.0, "xcoord": 25.0, "ycoord": 2.5},
+            # sits inside the square but describes some other footprint (area differs)
+            {"BL_NSTOREY": 9, "BL_USE": "9998", "BL_MATL": "9", "BL_DISTRIC": "x", "Shape_Area": 55.0, "xcoord": 5.0, "ycoord": 5.0},
+            # the square
+            {"BL_NSTOREY": 1, "BL_USE": "1100", "BL_MATL": "1", "BL_DISTRIC": "a", "Shape_Area": 100.0, "xcoord": 5.0, "ycoord": 5.0},
+        ]
+    )
+
+
+def test_join_matches_by_location_and_area_not_by_row_order() -> None:
+    joined, report = bma_buildings.join_polygons_to_table(_polygons(), _table())
+
+    by_area = joined.set_index("footprint_m2")
+    assert by_area.loc[100.0, "storeys"] == 1.0
+    assert by_area.loc[50.0, "storeys"] == 2.0
+    assert by_area.loc[76.0, "storeys"] == 4.0
+    assert by_area.loc[76.0, "use_code"] == "4120"
+    assert len(joined) == 3
+    assert str(joined.crs) == CRS
+
+
+def test_join_recovers_a_concave_building_whose_coordinate_falls_outside_it() -> None:
+    assert not L_SHAPE.contains(L_SHAPE.centroid)  # the fixture really is the hard case
+
+    joined, report = bma_buildings.join_polygons_to_table(_polygons(), _table())
+
+    concave = joined[joined["footprint_m2"] == 76.0].iloc[0]
+    assert concave["join_method"] == "near"
+    assert report["matched_inside"] == 2
+    assert report["matched_near"] == 1
+
+
+def test_join_reports_what_it_could_not_match() -> None:
+    joined, report = bma_buildings.join_polygons_to_table(_polygons(), _table())
+
+    assert report["polygons"] == 4
+    assert report["table_rows"] == 4
+    assert report["rows_matched"] == 3
+    assert report["rows_unmatched"] == 1  # the 55 m2 row describes no polygon here
+    assert report["polygons_without_row"] == 1
+    assert report["buildings"] == 3
+    assert 9.0 not in joined["storeys"].tolist()
+
+
+def test_rows_sharing_a_polygon_keep_storeys_only_when_they_agree() -> None:
+    table = _table()
+    square = table[table["Shape_Area"] == 100.0]
+    rectangle = table[table["Shape_Area"] == 50.0]
+    agreeing = square.copy()  # same storeys as the first square row
+    conflicting = rectangle.assign(BL_NSTOREY=7)  # disagrees with the first rectangle row
+    table = pd.concat([table, agreeing, conflicting], ignore_index=True)
+
+    joined, report = bma_buildings.join_polygons_to_table(_polygons(), table)
+
+    by_area = joined.set_index("footprint_m2")
+    assert len(joined) == 3
+    assert by_area.loc[100.0, "storeys"] == 1.0
+    assert pd.isna(by_area.loc[50.0, "storeys"])  # 2 against 7: unknown, not a guess
+    assert report["rows_sharing_a_polygon"] == 4
+    assert report["polygons_with_conflicting_storeys"] == 1
+
+
+def test_join_sets_code_values_aside_as_unknown_storeys() -> None:
+    table = _table()
+    table.loc[table["Shape_Area"] == 100.0, "BL_NSTOREY"] = 9998
+
+    joined, report = bma_buildings.join_polygons_to_table(_polygons(), table)
+
+    square = joined[joined["footprint_m2"] == 100.0].iloc[0]
+    assert pd.isna(square["storeys"])
+    assert square["storeys_raw"] == 9998
+    assert report["storeys"]["out_of_range"] == 1
