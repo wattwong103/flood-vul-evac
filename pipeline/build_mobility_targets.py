@@ -82,15 +82,24 @@ def inside_git_work_tree(path: Path) -> bool:
     )
 
 
-def _mask_small(value: Any, minimum: int) -> Any:
-    """Replace every count from 1 to ``minimum`` - 1, at any depth, with a phrase."""
+#: Not whole numbers, but they follow the number of respondents closely enough to give it away.
+COUNT_LIKE = ("effective_sample_size",)
+
+
+def _mask_small(value: Any, minimum: int, key: str = "") -> Any:
+    """Replace every count of people from 1 to ``minimum`` - 1, at any depth, with a phrase.
+
+    Counts are whole numbers. A share, or a population taken from the public
+    margins, is not a count of respondents and is left as it is.
+    """
     if isinstance(value, dict):
-        return {key: _mask_small(item, minimum) for key, item in value.items()}
+        return {name: _mask_small(item, minimum, name) for name, item in value.items()}
     if isinstance(value, list):
-        return [_mask_small(item, minimum) for item in value]
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return value
-    return f"under {minimum}" if 0 < value < minimum else value
+        return [_mask_small(item, minimum, key) for item in value]
+    is_count = (isinstance(value, int) and not isinstance(value, bool)) or (
+        key in COUNT_LIKE and isinstance(value, float)
+    )
+    return f"under {minimum}" if is_count and 0 < value < minimum else value
 
 
 def build(
