@@ -12,13 +12,16 @@ or mapped. It is a statement about location, and nothing more:
 Two kinds of evidence are used, and they are never mixed.
 
 **Satellite water, citywide.** The JRC yearly surface-water classification at
-its source 30 m resolution, through the same mask and the same line sampling
-the road-connectivity screening uses (``observed_evac``). A stop is wet when
-the pixel under it is water; "wet or adjacent" widens that to the nine pixels
-around it, since a stop position and a 30 m pixel are both coarse. Yearly water
-includes rivers and canals, so ferry piers are reported on their own row and
-stops wet in every year are counted apart: that is permanent water or a
-misplaced point, not flooding.
+its source 30 m resolution, through the same mask the road-connectivity
+screening uses (``observed_evac.water_mask``). A stop is wet when the pixel
+under it is water; "wet or adjacent" widens that to the nine pixels around it,
+as a sensitivity, since a stop position and a 30 m pixel are both coarse. A
+route shape is cut into 100 m pieces that follow the shape, each sampled every
+25 m; wet length is the length the wet samples stand for, never "the whole
+piece if any of it is wet". Yearly water includes rivers and canals, so ferry
+piers are reported on their own row, and water present in every year (a
+bridge, a canal crossing, a misplaced point) is reported apart from water
+present in some years only.
 
 **Mapped flood extents, inside the pilot areas only.** The mapped event
 extents are cut to the pilot areas before anything is tested against them.
@@ -43,45 +46,75 @@ from . import observed_evac
 SATELLITE_YEARS = (2010, 2011, 2012, 2020)
 MAPPED_YEARS = (2006, 2010, 2011)
 SEGMENT_LENGTH_M = 100.0
-#: Each segment is tested at its start, middle and end.
-SEGMENT_SAMPLES = 3
+#: Each piece is sampled at the middle of each quarter of its length, so on a
+#: full piece the samples are 25 m apart (closer than a 30 m pixel is wide) and
+#: each stands for a quarter of the piece. No sample is shared by two pieces.
+SEGMENT_SAMPLES = 4
+SAMPLE_FRACTIONS = tuple((step + 0.5) / SEGMENT_SAMPLES for step in range(SEGMENT_SAMPLES))
 UNSERVED = "unserved"
 
 
 def segment_shapes(
     shapes: gpd.GeoDataFrame, *, analysis_crs: str, length_m: float = SEGMENT_LENGTH_M
 ) -> gpd.GeoDataFrame:
-    """Cut each route shape into straight pieces of ``length_m`` along its length.
+    """Cut each route shape into pieces of ``length_m`` measured along the shape.
 
-    A piece joins two points on the shape, so on a bend it is a chord; at 100 m
-    the difference is small. The last piece of a shape is whatever remains.
+    A piece keeps the shape's own vertices between its two ends, so it follows
+    every bend and its length is the distance travelled. The last piece of a
+    shape is whatever remains.
     """
     projected = shapes.to_crs(analysis_crs)
-    pieces: list[np.ndarray] = []
+    coordinates: list[np.ndarray] = []
+    piece_index: list[np.ndarray] = []
     owners: list[np.ndarray] = []
     lengths: list[np.ndarray] = []
+    pieces_so_far = 0
     for position, line in enumerate(projected.geometry.to_numpy()):
-        total = float(line.length)
+        xy = shapely.get_coordinates(line)
+        along = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(xy[:, 0]), np.diff(xy[:, 1])))])
+        total = float(along[-1])
         if total <= 0:
             continue
         cuts = np.append(np.arange(0.0, total, length_m), total)
-        points = shapely.get_coordinates(shapely.line_interpolate_point(line, cuts))
-        pieces.append(np.stack([points[:-1], points[1:]], axis=1))
-        owners.append(np.full(len(cuts) - 1, position))
+        if len(cuts) > 2 and cuts[-1] - cuts[-2] < 1e-6:  # no sliver left by rounding
+            cuts = np.delete(cuts, -2)
+        count = len(cuts) - 1
+        cut_xy = np.column_stack([np.interp(cuts, along, xy[:, 0]), np.interp(cuts, along, xy[:, 1])])
+        # A vertex belongs to the piece it lies strictly inside; one on a cut is that cut.
+        piece_of_vertex = np.clip(np.searchsorted(cuts, along, side="right") - 1, 0, count - 1)
+        inner = (along > cuts[piece_of_vertex]) & (along < cuts[piece_of_vertex + 1])
+        each = np.arange(count)
+        piece = np.concatenate([each, piece_of_vertex[inner], each])
+        distance = np.concatenate([cuts[:-1], along[inner], cuts[1:]])
+        points = np.concatenate([cut_xy[:-1], xy[inner], cut_xy[1:]])
+        order = np.lexsort((distance, piece))
+        coordinates.append(points[order])
+        piece_index.append(piece[order] + pieces_so_far)
+        owners.append(np.full(count, position))
         lengths.append(np.diff(cuts))
-    if not pieces:
+        pieces_so_far += count
+    if not coordinates:
         return gpd.GeoDataFrame({"shape_id": [], "mode": [], "length_m": []}, geometry=[], crs=analysis_crs)
     owner = np.concatenate(owners)
-    frame = gpd.GeoDataFrame(
+    return gpd.GeoDataFrame(
         {
             "shape_id": projected["shape_id"].to_numpy()[owner],
             "mode": projected["mode"].to_numpy()[owner],
             "length_m": np.concatenate(lengths),
         },
-        geometry=shapely.linestrings(np.concatenate(pieces)),
+        geometry=shapely.linestrings(np.concatenate(coordinates), indices=np.concatenate(piece_index)),
         crs=analysis_crs,
     )
-    return frame
+
+
+def _samples(lines: np.ndarray) -> list[np.ndarray]:
+    """The sample points of each piece, along the piece itself."""
+    return [shapely.line_interpolate_point(lines, fraction, normalized=True) for fraction in SAMPLE_FRACTIONS]
+
+
+def _middles(lines: np.ndarray) -> np.ndarray:
+    """The point halfway along each piece, which decides the area the piece belongs to."""
+    return shapely.line_interpolate_point(lines, 0.5, normalized=True)
 
 
 def _inside(polygon: Any, points: np.ndarray) -> np.ndarray:
@@ -132,13 +165,28 @@ def flag_satellite_stops(
 def flag_satellite_segments(
     segments: gpd.GeoDataFrame, *, years: tuple[int, ...] = SATELLITE_YEARS, area: Any
 ) -> gpd.GeoDataFrame:
-    """Add ``wet_<year>`` and ``in_area`` to route segments, using the road screening's line sampling."""
+    """Add ``wet_share_<year>``, ``wet_<year>``, ``wet_share_every_year`` and ``in_area`` to route pieces.
+
+    ``wet_share`` is the share of the piece's samples in water, so
+    ``wet_share * length_m`` is the wet length. A piece belongs to the study
+    area when its middle does; outside it every share is zero.
+    """
     flagged = segments.copy()
-    middles = shapely.line_interpolate_point(flagged.geometry.to_numpy(), 0.5, normalized=True)
-    flagged["in_area"] = _inside(area, middles)
+    lines = flagged.geometry.to_numpy()
+    in_area = np.asarray(_inside(area, _middles(lines)), dtype=bool)
+    flagged["in_area"] = in_area
+    samples = [(shapely.get_x(points), shapely.get_y(points)) for points in _samples(lines)]
+    every_year = [np.ones(len(flagged), dtype=bool) for _ in samples]
     for year in years:
-        wet = observed_evac.edges_in_water(flagged, year, samples_per_edge=SEGMENT_SAMPLES)
-        flagged[f"wet_{year}"] = wet & flagged["in_area"].to_numpy()
+        masked = observed_evac.water_mask(year)
+        wet_samples = np.zeros(len(flagged), dtype=int)
+        for position, (xs, ys) in enumerate(samples):
+            wet = _points_in_mask(xs, ys, flagged.crs, masked, reach=0) & in_area
+            wet_samples += wet
+            every_year[position] &= wet
+        flagged[f"wet_share_{year}"] = wet_samples / SEGMENT_SAMPLES
+        flagged[f"wet_{year}"] = wet_samples > 0
+    flagged["wet_share_every_year"] = np.sum(every_year, axis=0) / SEGMENT_SAMPLES
     return flagged
 
 
@@ -153,9 +201,10 @@ def summarise_satellite(
 ) -> list[dict[str, Any]]:
     """Stops and route length in observed water, by mode and year, inside the study area.
 
-    A stop served by two modes counts under each. Route length is the length of
-    the feed's service shapes, so a street used by several routes counts once
-    per shape.
+    A stop served by two modes counts under each. Route length is the summed
+    length of the feed's shapes, so a street used by several shapes counts once
+    per shape. Water present in every year is given apart from the rest: the
+    ``_every_year`` and ``_not_every_year`` figures add up to the wet figure.
     """
     stop_rows = _by_mode(pd.DataFrame(stops.drop(columns="geometry"))[lambda frame: frame["in_area"]])
     segment_rows = pd.DataFrame(segments.drop(columns="geometry"))[lambda frame: frame["in_area"]]
@@ -163,11 +212,12 @@ def summarise_satellite(
     for mode in sorted(set(stop_rows["mode"]) | set(segment_rows["mode"])):
         of_stops = stop_rows[stop_rows["mode"] == mode]
         of_segments = segment_rows[segment_rows["mode"] == mode]
+        km = float(of_segments["length_m"].sum()) / 1000.0
+        km_every_year = float((of_segments["length_m"] * of_segments["wet_share_every_year"]).sum()) / 1000.0
+        stops_every_year = int(of_stops["always_wet"].sum())
         for year in years:
-            wet_segments = of_segments[of_segments[f"wet_{year}"]]
             stops_wet = int(of_stops[f"wet_{year}"].sum())
-            km = float(of_segments["length_m"].sum()) / 1000.0
-            km_wet = float(wet_segments["length_m"].sum()) / 1000.0
+            km_wet = float((of_segments["length_m"] * of_segments[f"wet_share_{year}"]).sum()) / 1000.0
             rows.append(
                 {
                     "mode": mode,
@@ -175,22 +225,31 @@ def summarise_satellite(
                     "stops": int(len(of_stops)),
                     "stops_wet": stops_wet,
                     "stops_wet_share": round(stops_wet / len(of_stops), 4) if len(of_stops) else None,
+                    "stops_wet_every_year": stops_every_year,
+                    "stops_wet_not_every_year": stops_wet - stops_every_year,
                     "stops_wet_or_adjacent": int(of_stops[f"near_wet_{year}"].sum()),
                     "route_km": round(km, 3),
                     "route_km_wet": round(km_wet, 3),
                     "route_km_wet_share": round(km_wet / km, 4) if km else None,
+                    "route_km_wet_every_year": round(km_every_year, 3),
+                    "route_km_wet_not_every_year": round(km_wet - km_every_year, 3),
                     "shapes": int(of_segments["shape_id"].nunique()),
-                    "shapes_with_a_wet_segment": int(wet_segments["shape_id"].nunique()),
+                    "shapes_touching_water": int(of_segments.loc[of_segments[f"wet_{year}"], "shape_id"].nunique()),
                 }
             )
     return rows
 
 
-def always_wet_by_mode(stops: pd.DataFrame) -> dict[str, int]:
-    """Stops in water in every year, by mode: permanent water or a misplaced point, not flooding."""
-    rows = _by_mode(pd.DataFrame(stops).drop(columns="geometry", errors="ignore"))
-    counts = rows[rows["always_wet"] & rows["in_area"]].groupby("mode").size()
-    return {str(mode): int(count) for mode, count in counts.sort_index().items()}
+def require_years(extents: pd.DataFrame, years: tuple[int, ...]) -> None:
+    """Refuse a mapped layer that lacks a reported year.
+
+    Without this a missing year would be reported as a year with nothing
+    flooded, which is a different statement.
+    """
+    present = {int(year) for year in extents["year"]}
+    missing = [year for year in years if year not in present]
+    if missing:
+        raise ValueError(f"the mapped flood extents hold no year {', '.join(map(str, missing))}")
 
 
 def clip_extents_to_areas(extents: gpd.GeoDataFrame, areas: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -218,26 +277,27 @@ def _area_of(points: np.ndarray, areas: gpd.GeoDataFrame) -> list[str | None]:
     return area_ids
 
 
-def _mapped_flags(
+def _mapped_wet_samples(
     area_ids: list[str | None], samples: list[np.ndarray], clipped_for_year: gpd.GeoDataFrame
-) -> list[bool | None]:
-    """True or False for something inside an area; None for anything outside every area.
+) -> np.ndarray:
+    """How many of each row's samples lie in its own area's extent for one year.
 
-    ``clipped_for_year`` holds one year's extent per area, already cut to that area.
+    ``clipped_for_year`` holds one year's extent per area, already cut to that
+    area. A row is tested only against the extent of the area it belongs to.
     """
-    flags: list[bool | None] = [None if area_id is None else False for area_id in area_ids]
+    wet = np.zeros(len(area_ids), dtype=int)
     areas = np.array(area_ids, dtype=object)
     for area_id, extent in zip(clipped_for_year["area_id"], clipped_for_year.geometry):
-        # Only what lies in this area is tested against this area's extent.
         members = np.flatnonzero(areas == area_id)
-        if not len(members):
-            continue
-        wet = np.zeros(len(members), dtype=bool)
-        for points in samples:
-            wet |= _inside(extent, points[members])
-        for position in members[wet]:
-            flags[position] = True
-    return flags
+        if len(members):
+            for points in samples:
+                wet[members] += np.asarray(_inside(extent, points[members]), dtype=int)
+    return wet
+
+
+def _flags(area_ids: list[str | None], wet: np.ndarray) -> list[bool | None]:
+    """True or False for something inside an area; None for anything outside every area."""
+    return [None if area_id is None else bool(count) for area_id, count in zip(area_ids, wet)]
 
 
 def flag_mapped_stops(
@@ -250,8 +310,8 @@ def flag_mapped_stops(
     area_ids = _area_of(points, areas)
     flagged["area_id"] = pd.Series(area_ids, index=flagged.index, dtype=object)
     for year in years:
-        flags = _mapped_flags(area_ids, [points], clipped[clipped["year"] == year])
-        flagged[f"mapped_wet_{year}"] = pd.Series(flags, index=flagged.index, dtype=object)
+        wet = _mapped_wet_samples(area_ids, [points], clipped[clipped["year"] == year])
+        flagged[f"mapped_wet_{year}"] = pd.Series(_flags(area_ids, wet), index=flagged.index, dtype=object)
     return flagged
 
 
@@ -259,25 +319,34 @@ def flag_mapped_segments(
     segments: gpd.GeoDataFrame, clipped: gpd.GeoDataFrame, areas: gpd.GeoDataFrame,
     *, years: tuple[int, ...] = MAPPED_YEARS,
 ) -> gpd.GeoDataFrame:
-    """Add ``area_id`` (by the segment's middle) and ``mapped_wet_<year>`` to route segments."""
+    """Add ``area_id``, ``mapped_wet_<year>`` and ``mapped_wet_share_<year>`` to route pieces.
+
+    A piece belongs to the area its middle lies in. Its samples are tested
+    against that area's extent only, so a sample that falls just outside the
+    area reads dry: a small undercount at the boundary, and the price of never
+    testing anything against an extent outside the areas. Outside every area
+    the flag is None and the share is missing, not zero.
+    """
     flagged = segments.to_crs(areas.crs).copy()
     lines = flagged.geometry.to_numpy()
-    samples = [
-        shapely.line_interpolate_point(lines, fraction, normalized=True)
-        for fraction in np.linspace(0.0, 1.0, SEGMENT_SAMPLES)
-    ]
-    area_ids = _area_of(samples[SEGMENT_SAMPLES // 2], areas)
+    samples = _samples(lines)
+    area_ids = _area_of(_middles(lines), areas)
+    tested = np.array([area_id is not None for area_id in area_ids], dtype=bool)
     flagged["area_id"] = pd.Series(area_ids, index=flagged.index, dtype=object)
     for year in years:
-        flags = _mapped_flags(area_ids, samples, clipped[clipped["year"] == year])
-        flagged[f"mapped_wet_{year}"] = pd.Series(flags, index=flagged.index, dtype=object)
+        wet = _mapped_wet_samples(area_ids, samples, clipped[clipped["year"] == year])
+        flagged[f"mapped_wet_{year}"] = pd.Series(_flags(area_ids, wet), index=flagged.index, dtype=object)
+        flagged[f"mapped_wet_share_{year}"] = np.where(tested, wet / SEGMENT_SAMPLES, np.nan)
     return flagged
 
 
 def summarise_mapped(
     stops: gpd.GeoDataFrame, segments: gpd.GeoDataFrame, *, years: tuple[int, ...] = MAPPED_YEARS
 ) -> list[dict[str, Any]]:
-    """Stops and route length inside mapped flood extents, by pilot area, mode and year."""
+    """Stops and route length inside mapped flood extents, by pilot area, mode and year.
+
+    Zero means outside the drawn extent, which is not the same as not flooded.
+    """
     stop_rows = _by_mode(pd.DataFrame(stops.drop(columns="geometry"))[lambda frame: frame["area_id"].notna()])
     segment_rows = pd.DataFrame(segments.drop(columns="geometry"))[lambda frame: frame["area_id"].notna()]
     rows: list[dict[str, Any]] = []
@@ -288,7 +357,7 @@ def summarise_mapped(
             of_stops = area_stops[area_stops["mode"] == mode]
             of_segments = area_segments[area_segments["mode"] == mode]
             for year in years:
-                wet = of_segments[of_segments[f"mapped_wet_{year}"] == True]  # noqa: E712 - object column
+                km_wet = float((of_segments["length_m"] * of_segments[f"mapped_wet_share_{year}"]).sum()) / 1000.0
                 rows.append(
                     {
                         "area_id": area_id,
@@ -297,7 +366,7 @@ def summarise_mapped(
                         "stops": int(len(of_stops)),
                         "stops_wet": int((of_stops[f"mapped_wet_{year}"] == True).sum()),  # noqa: E712
                         "route_km": round(float(of_segments["length_m"].sum()) / 1000.0, 3),
-                        "route_km_wet": round(float(wet["length_m"].sum()) / 1000.0, 3),
+                        "route_km_wet": round(km_wet, 3),
                     }
                 )
     return rows
