@@ -53,7 +53,8 @@ holder before work assigned to that role starts.
 | P0 | BKK-036B — event forcing and observations | EXTERNAL | Data steward + flood owner | BKK-035 |
 | P0 | BKK-036C — hydraulic model and held-out validation | BLOCKED | Flood-model owner | BKK-036A, BKK-036B |
 | P0 | BKK-037 — verified evacuation destinations and capacities | EXTERNAL | Data steward + operators | BKK-035 |
-| P0 | BKK-038 — Bangkok mobility calibration and joint sensitivity | DECISION | Mobility owner | BKK-034 |
+| P0 | BKK-038a — mobility targets from the OTP household travel surveys | IN PROGRESS | Implementer (PR open), then North (OTP terms) | — |
+| P0 | BKK-038b — Bangkok mobility calibration and joint sensitivity | DECISION | Mobility owner | BKK-034, BKK-038a |
 | P1 | BKK-039a — BMA storeys as height evidence on OSM footprints | IN PROGRESS | Implementer (PR open), then North (review and merge) | — |
 | P1 | BKK-039b — BMA footprints as the footprint source | DECISION | North + exposure owner | BKK-039a |
 | P1 | BKK-039c — Open Buildings 2.5D height against the BMA reference | READY | Implementer | BKK-039a |
@@ -158,10 +159,33 @@ concepts as separate quantities rather than silently treating them as equal.
 - Verify flood-safe access under the selected event before a destination is
   routable. Preserve the model's integerized-capacity conservation contract.
 
-### BKK-038 — Calibrate mobility and run interaction-aware sensitivity
+### BKK-038a — Build mobility targets from the OTP household travel surveys
+
+North's decisions, 24 December 2026: process the 2017 and 2021 OTP household
+travel surveys on the machine that holds them; keep the aggregates out of git
+until OTP's reuse terms are confirmed; use both surveys, each for what it
+suits; describe the whole survey region; report every target unweighted and
+re-weighted side by side.
+
+- Read each workbook through a fixed column list that holds no address,
+  place-name or identifier column.
+- Compute trip rate, trip making, participation, departure time, stay
+  duration, distance and mode, vehicle access and travel ability, each with the
+  number of people behind it; hide any cell under 20 people.
+- Re-weight by home province and age band to open population margins, and
+  report merged, uncovered and thin cells and the effective sample size.
+- Write the table outside git. The repository holds the code, tests on made-up
+  data and [`docs/MOBILITY_TARGETS.md`](docs/MOBILITY_TARGETS.md), with no
+  survey-derived number.
+- **Open for North:** confirm OTP's reuse terms before any target is published
+  or used in a run; supply OTP's 2017 code list, since its mode codes are read
+  from the blank questionnaire.
+
+### BKK-038b — Calibrate mobility and run interaction-aware sensitivity
 
 Decision required: define the OTP target population, trip purposes, mode set,
-time periods and meaning of weighted agents.
+time periods and meaning of weighted agents. BKK-038a supplies the evidence;
+this task decides what the model is tuned to.
 
 - Calibrate trip rate, timing, purpose, destination and mode jointly against
   reusable Bangkok evidence. The documented OTP control is 1.97 trips/person/day

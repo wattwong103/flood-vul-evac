@@ -45,7 +45,14 @@ def build(*, raster_dir: Path, pbf: Path, out: Path, provinces: tuple[int, ...] 
     under_five = totals[totals["band_code"].isin(["00", "01"])]["population"].sum()
     provenance = {
         "built_at": utc_now_iso(),
-        "population_source": population_age.provenance(raster_dir.name),
+        "population_source": {
+            "source_id": population_age.SOURCE_ID,
+            "doi": population_age.DOI,
+            "licence": population_age.LICENCE,
+            "year": 2026,
+            "rasters": len(population_age.BAND_CODES),
+            "method": "sum of every raster cell whose centre lies inside the province boundary",
+        },
         "boundary_source": {"source_id": OSM_SOURCE_ID, "administrative_level": 4, "file": pbf.name},
         "provinces": {int(row.province_code): row.name for row in boundaries.itertuples()},
         "age_bands": survey_weights.WORLDPOP_BANDS,
