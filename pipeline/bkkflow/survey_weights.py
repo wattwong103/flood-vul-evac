@@ -1,0 +1,157 @@
+"""Post-stratification weights for household travel-survey respondents.
+
+Neither survey carries expansion weights and both samples lean toward
+working-age adults, so targets are reported twice: as the raw sample gives
+them, and re-weighted so each province, sex and age band counts in proportion
+to its population.
+
+A person's weight is their cell's population divided by the people in the
+cell. Three things are reported rather than hidden:
+
+* a cell with too few respondents is merged with the next age band, and the
+  merge is listed;
+* a population cell nobody answered for is listed as uncovered and nobody's
+  weight is stretched to stand for it;
+* the effective sample size says what the unequal weights cost.
+
+Weighting corrects the sample's age, sex and province mix. It cannot correct
+for who agreed to answer within a cell: if car owners answered more readily
+than their neighbours of the same age and sex, that lean remains.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import pandas as pd
+
+#: (label, from, below). Neither survey covers children under five.
+AGE_BANDS = (
+    ("5-14", 5, 15),
+    ("15-24", 15, 25),
+    ("25-44", 25, 45),
+    ("45-59", 45, 60),
+    ("60+", 60, math.inf),
+)
+MARGIN_COLUMNS = ("province_code", "age_band", "sex", "population")
+
+
+def age_band(age: Any) -> str | None:
+    """The age band for an age in years, or None outside the weighting frame."""
+    try:
+        years = float(age)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(years):
+        return None
+    for label, low, high in AGE_BANDS:
+        if low <= years < high:
+            return label
+    return None
+
+
+def _merge_thin_bands(counts: list[int], minimum_cell: int) -> list[list[int]]:
+    """Group consecutive age bands so each group holds at least ``minimum_cell`` people.
+
+    Bands are taken in order and joined to the next until the group is large
+    enough. A last group left too small joins the one before it.
+    """
+    groups: list[list[int]] = []
+    current: list[int] = []
+    for index, _ in enumerate(counts):
+        current.append(index)
+        if sum(counts[i] for i in current) >= minimum_cell:
+            groups.append(current)
+            current = []
+    if current:
+        if groups:
+            groups[-1].extend(current)
+        else:
+            groups.append(current)
+    return groups
+
+
+def post_stratify(
+    persons: pd.DataFrame, margins: pd.DataFrame, *, minimum_cell: int = 20
+) -> tuple[pd.Series, dict[str, Any]]:
+    """Return a weight for each person in the frame, indexed by person_id, and a report.
+
+    ``margins`` holds one row per province, age band and sex with its
+    population. A person with no age band, no recorded sex, or a home province
+    absent from ``margins`` is outside the frame, gets no weight and is counted.
+    """
+    missing = [column for column in MARGIN_COLUMNS if column not in margins.columns]
+    if missing:
+        raise ValueError(f"population margins lack: {', '.join(missing)}")
+    if (pd.to_numeric(margins["population"], errors="coerce") < 0).any():
+        raise ValueError("population margins hold a negative population")
+    labels = [label for label, _, _ in AGE_BANDS]
+    population = (
+        margins.assign(population=pd.to_numeric(margins["population"], errors="coerce").fillna(0.0))
+        .groupby(["province_code", "sex", "age_band"])["population"].sum()
+    )
+    provinces = set(margins["province_code"].unique())
+
+    people = persons[["person_id", "province_code", "age", "sex"]].copy()
+    people["age_band"] = people["age"].map(age_band)
+    no_age = people["age_band"].isna()
+    no_sex = ~no_age & ~people["sex"].isin(["male", "female"])
+    no_province = ~no_age & ~no_sex & ~people["province_code"].isin(provinces)
+    frame = people[~no_age & ~no_sex & ~no_province]
+    respondents = frame.groupby(["province_code", "sex", "age_band"]).size()
+
+    weights: dict[Any, float] = {}
+    merged: list[dict[str, Any]] = []
+    uncovered: list[dict[str, Any]] = []
+    thin: list[dict[str, Any]] = []
+    covered_population = 0.0
+    for province in sorted(provinces):
+        for sex in ("male", "female"):
+            counts = [int(respondents.get((province, sex, label), 0)) for label in labels]
+            totals = [float(population.get((province, sex, label), 0.0)) for label in labels]
+            for group in _merge_thin_bands(counts, minimum_cell):
+                bands = [labels[i] for i in group]
+                people_in_group = sum(counts[i] for i in group)
+                population_in_group = sum(totals[i] for i in group)
+                where = {"province_code": int(province), "sex": sex, "age_bands": bands}
+                if people_in_group == 0:
+                    if population_in_group > 0:
+                        uncovered.append({**where, "population": population_in_group})
+                    continue
+                if people_in_group < minimum_cell:
+                    thin.append({**where, "respondents": people_in_group})
+                elif len(group) > 1:
+                    merged.append({**where, "respondents": people_in_group})
+                covered_population += population_in_group
+                members = frame[
+                    (frame["province_code"] == province) & (frame["sex"] == sex) & frame["age_band"].isin(bands)
+                ]
+                weight = population_in_group / people_in_group
+                weights.update(dict.fromkeys(members["person_id"].tolist(), weight))
+
+    series = pd.Series(weights, dtype="float64").rename("weight")
+    series.index.name = "person_id"
+    total = float(population.sum())
+    squared = float((series**2).sum())
+    report: dict[str, Any] = {
+        "method": "post-stratification by home province, sex and age band",
+        "age_bands": labels,
+        "minimum_cell": int(minimum_cell),
+        "persons_weighted": int(len(series)),
+        "persons_outside_frame": {
+            "age_under_5_or_missing": int(no_age.sum()),
+            "sex_missing": int(no_sex.sum()),
+            "province_without_population": int(no_province.sum()),
+        },
+        "population_total": total,
+        "population_covered": covered_population,
+        "coverage_share": round(covered_population / total, 4) if total else None,
+        "merged_cells": merged,
+        "uncovered_cells": uncovered,
+        "thin_cells": thin,
+        "effective_sample_size": round(float(series.sum()) ** 2 / squared, 2) if squared else 0.0,
+        "largest_weight": float(series.max()) if len(series) else None,
+        "smallest_weight": float(series.min()) if len(series) else None,
+    }
+    return series, report
