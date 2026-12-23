@@ -1,0 +1,590 @@
+{
+  "built_at": "2026-12-23T20:29:10+00:00",
+  "study_area": "bangkok-bma",
+  "analysis_crs": "EPSG:32647",
+  "source": {
+    "source_id": "otp-namtang-gtfs-2019-2020",
+    "status": "permitted",
+    "attribution": "Office of Transport and Traffic Policy and Planning (OTP), Namtang",
+    "feed_sha256": "a66ff3c6b9472576cf329c3c74243934332d3db9aa0a52ca80918e0d801fafb2",
+    "calendar": {
+      "start_date": "20190101",
+      "end_date": "20201231"
+    }
+  },
+  "network": {
+    "stops": 13522,
+    "stops_inside_study_area": 6162,
+    "stops_outside_study_area": 7360,
+    "shapes": 1809,
+    "segment_length_m": 100.0,
+    "segment_samples": 3
+  },
+  "satellite_water": {
+    "source_id": "jrc-global-surface-water-v1.4",
+    "years": [
+      2010,
+      2011,
+      2012,
+      2020
+    ],
+    "by_mode": [
+      {
+        "mode": "bus",
+        "year": 2010,
+        "stops": 5780,
+        "stops_wet": 7,
+        "stops_wet_share": 0.0012,
+        "stops_wet_or_adjacent": 84,
+        "route_km": 22486.111,
+        "route_km_wet": 306.234,
+        "route_km_wet_share": 0.0136,
+        "shapes": 1226,
+        "shapes_with_a_wet_segment": 682
+      },
+      {
+        "mode": "bus",
+        "year": 2011,
+        "stops": 5780,
+        "stops_wet": 9,
+        "stops_wet_share": 0.0016,
+        "stops_wet_or_adjacent": 97,
+        "route_km": 22486.111,
+        "route_km_wet": 318.494,
+        "route_km_wet_share": 0.0142,
+        "shapes": 1226,
+        "shapes_with_a_wet_segment": 691
+      },
+      {
+        "mode": "bus",
+        "year": 2012,
+        "stops": 5780,
+        "stops_wet": 5,
+        "stops_wet_share": 0.0009,
+        "stops_wet_or_adjacent": 62,
+        "route_km": 22486.111,
+        "route_km_wet": 222.434,
+        "route_km_wet_share": 0.0099,
+        "shapes": 1226,
+        "shapes_with_a_wet_segment": 563
+      },
+      {
+        "mode": "bus",
+        "year": 2020,
+        "stops": 5780,
+        "stops_wet": 49,
+        "stops_wet_share": 0.0085,
+        "stops_wet_or_adjacent": 226,
+        "route_km": 22486.111,
+        "route_km_wet": 1078.516,
+        "route_km_wet_share": 0.048,
+        "shapes": 1226,
+        "shapes_with_a_wet_segment": 920
+      },
+      {
+        "mode": "ferry",
+        "year": 2010,
+        "stops": 107,
+        "stops_wet": 29,
+        "stops_wet_share": 0.271,
+        "stops_wet_or_adjacent": 55,
+        "route_km": 206.37,
+        "route_km_wet": 136.308,
+        "route_km_wet_share": 0.6605,
+        "shapes": 56,
+        "shapes_with_a_wet_segment": 54
+      },
+      {
+        "mode": "ferry",
+        "year": 2011,
+        "stops": 107,
+        "stops_wet": 29,
+        "stops_wet_share": 0.271,
+        "stops_wet_or_adjacent": 55,
+        "route_km": 206.37,
+        "route_km_wet": 135.108,
+        "route_km_wet_share": 0.6547,
+        "shapes": 56,
+        "shapes_with_a_wet_segment": 54
+      },
+      {
+        "mode": "ferry",
+        "year": 2012,
+        "stops": 107,
+        "stops_wet": 28,
+        "stops_wet_share": 0.2617,
+        "stops_wet_or_adjacent": 53,
+        "route_km": 206.37,
+        "route_km_wet": 134.108,
+        "route_km_wet_share": 0.6498,
+        "shapes": 56,
+        "shapes_with_a_wet_segment": 52
+      },
+      {
+        "mode": "ferry",
+        "year": 2020,
+        "stops": 107,
+        "stops_wet": 33,
+        "stops_wet_share": 0.3084,
+        "stops_wet_or_adjacent": 62,
+        "route_km": 206.37,
+        "route_km_wet": 143.131,
+        "route_km_wet_share": 0.6936,
+        "shapes": 56,
+        "shapes_with_a_wet_segment": 54
+      },
+      {
+        "mode": "light_rail",
+        "year": 2010,
+        "stops": 39,
+        "stops_wet": 0,
+        "stops_wet_share": 0.0,
+        "stops_wet_or_adjacent": 0,
+        "route_km": 185.842,
+        "route_km_wet": 2.5,
+        "route_km_wet_share": 0.0135,
+        "shapes": 10,
+        "shapes_with_a_wet_segment": 8
+      },
+      {
+        "mode": "light_rail",
+        "year": 2011,
+        "stops": 39,
+        "stops_wet": 0,
+        "stops_wet_share": 0.0,
+        "stops_wet_or_adjacent": 0,
+        "route_km": 185.842,
+        "route_km_wet": 2.6,
+        "route_km_wet_share": 0.014,
+        "shapes": 10,
+        "shapes_with_a_wet_segment": 8
+      },
+      {
+        "mode": "light_rail",
+        "year": 2012,
+        "stops": 39,
+        "stops_wet": 0,
+        "stops_wet_share": 0.0,
+        "stops_wet_or_adjacent": 0,
+        "route_km": 185.842,
+        "route_km_wet": 1.7,
+        "route_km_wet_share": 0.0091,
+        "shapes": 10,
+        "shapes_with_a_wet_segment": 5
+      },
+      {
+        "mode": "light_rail",
+        "year": 2020,
+        "stops": 39,
+        "stops_wet": 1,
+        "stops_wet_share": 0.0256,
+        "stops_wet_or_adjacent": 4,
+        "route_km": 185.842,
+        "route_km_wet": 27.4,
+        "route_km_wet_share": 0.1474,
+        "shapes": 10,
+        "shapes_with_a_wet_segment": 10
+      },
+      {
+        "mode": "metro",
+        "year": 2010,
+        "stops": 40,
+        "stops_wet": 0,
+        "stops_wet_share": 0.0,
+        "stops_wet_or_adjacent": 0,
+        "route_km": 167.962,
+        "route_km_wet": 6.9,
+        "route_km_wet_share": 0.0411,
+        "shapes": 10,
+        "shapes_with_a_wet_segment": 6
+      },
+      {
+        "mode": "metro",
+        "year": 2011,
+        "stops": 40,
+        "stops_wet": 0,
+        "stops_wet_share": 0.0,
+        "stops_wet_or_adjacent": 0,
+        "route_km": 167.962,
+        "route_km_wet": 7.8,
+        "route_km_wet_share": 0.0464,
+        "shapes": 10,
+        "shapes_with_a_wet_segment": 6
+      },
+      {
+        "mode": "metro",
+        "year": 2012,
+        "stops": 40,
+        "stops_wet": 0,
+        "stops_wet_share": 0.0,
+        "stops_wet_or_adjacent": 0,
+        "route_km": 167.962,
+        "route_km_wet": 5.6,
+        "route_km_wet_share": 0.0333,
+        "shapes": 10,
+        "shapes_with_a_wet_segment": 6
+      },
+      {
+        "mode": "metro",
+        "year": 2020,
+        "stops": 40,
+        "stops_wet": 1,
+        "stops_wet_share": 0.025,
+        "stops_wet_or_adjacent": 6,
+        "route_km": 167.962,
+        "route_km_wet": 18.3,
+        "route_km_wet_share": 0.109,
+        "shapes": 10,
+        "shapes_with_a_wet_segment": 6
+      },
+      {
+        "mode": "rail",
+        "year": 2010,
+        "stops": 53,
+        "stops_wet": 0,
+        "stops_wet_share": 0.0,
+        "stops_wet_or_adjacent": 1,
+        "route_km": 3542.405,
+        "route_km_wet": 14.8,
+        "route_km_wet_share": 0.0042,
+        "shapes": 136,
+        "shapes_with_a_wet_segment": 64
+      },
+      {
+        "mode": "rail",
+        "year": 2011,
+        "stops": 53,
+        "stops_wet": 0,
+        "stops_wet_share": 0.0,
+        "stops_wet_or_adjacent": 1,
+        "route_km": 3542.405,
+        "route_km_wet": 21.0,
+        "route_km_wet_share": 0.0059,
+        "shapes": 136,
+        "shapes_with_a_wet_segment": 76
+      },
+      {
+        "mode": "rail",
+        "year": 2012,
+        "stops": 53,
+        "stops_wet": 0,
+        "stops_wet_share": 0.0,
+        "stops_wet_or_adjacent": 1,
+        "route_km": 3542.405,
+        "route_km_wet": 4.5,
+        "route_km_wet_share": 0.0013,
+        "shapes": 136,
+        "shapes_with_a_wet_segment": 14
+      },
+      {
+        "mode": "rail",
+        "year": 2020,
+        "stops": 53,
+        "stops_wet": 3,
+        "stops_wet_share": 0.0566,
+        "stops_wet_or_adjacent": 5,
+        "route_km": 3542.405,
+        "route_km_wet": 119.2,
+        "route_km_wet_share": 0.0336,
+        "shapes": 136,
+        "shapes_with_a_wet_segment": 97
+      },
+      {
+        "mode": "unserved",
+        "year": 2010,
+        "stops": 144,
+        "stops_wet": 0,
+        "stops_wet_share": 0.0,
+        "stops_wet_or_adjacent": 1,
+        "route_km": 0.0,
+        "route_km_wet": 0.0,
+        "route_km_wet_share": null,
+        "shapes": 0,
+        "shapes_with_a_wet_segment": 0
+      },
+      {
+        "mode": "unserved",
+        "year": 2011,
+        "stops": 144,
+        "stops_wet": 0,
+        "stops_wet_share": 0.0,
+        "stops_wet_or_adjacent": 1,
+        "route_km": 0.0,
+        "route_km_wet": 0.0,
+        "route_km_wet_share": null,
+        "shapes": 0,
+        "shapes_with_a_wet_segment": 0
+      },
+      {
+        "mode": "unserved",
+        "year": 2012,
+        "stops": 144,
+        "stops_wet": 1,
+        "stops_wet_share": 0.0069,
+        "stops_wet_or_adjacent": 2,
+        "route_km": 0.0,
+        "route_km_wet": 0.0,
+        "route_km_wet_share": null,
+        "shapes": 0,
+        "shapes_with_a_wet_segment": 0
+      },
+      {
+        "mode": "unserved",
+        "year": 2020,
+        "stops": 144,
+        "stops_wet": 1,
+        "stops_wet_share": 0.0069,
+        "stops_wet_or_adjacent": 6,
+        "route_km": 0.0,
+        "route_km_wet": 0.0,
+        "route_km_wet_share": null,
+        "shapes": 0,
+        "shapes_with_a_wet_segment": 0
+      }
+    ],
+    "stops_wet_in_every_year_by_mode": {
+      "bus": 3,
+      "ferry": 27
+    }
+  },
+  "mapped_extents_in_pilots": {
+    "source_id": "mitrearth-provincial-geohazard-bangkok",
+    "years": [
+      2006,
+      2010,
+      2011
+    ],
+    "pilot_areas": [
+      "din-daeng-district",
+      "khlong-san-district",
+      "min-buri-district",
+      "sai-mai-district"
+    ],
+    "held_out_rule": "BKK-053 D1: mapped extents are cut to the pilot areas before any test. The 2011 extent outside the pilots is held out and is not used here.",
+    "by_area_and_mode": [
+      {
+        "area_id": "din-daeng-district",
+        "mode": "bus",
+        "year": 2006,
+        "stops": 92,
+        "stops_wet": 0,
+        "route_km": 320.559,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "din-daeng-district",
+        "mode": "bus",
+        "year": 2010,
+        "stops": 92,
+        "stops_wet": 0,
+        "route_km": 320.559,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "din-daeng-district",
+        "mode": "bus",
+        "year": 2011,
+        "stops": 92,
+        "stops_wet": 0,
+        "route_km": 320.559,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "din-daeng-district",
+        "mode": "metro",
+        "year": 2006,
+        "stops": 5,
+        "stops_wet": 0,
+        "route_km": 21.2,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "din-daeng-district",
+        "mode": "metro",
+        "year": 2010,
+        "stops": 5,
+        "stops_wet": 0,
+        "route_km": 21.2,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "din-daeng-district",
+        "mode": "metro",
+        "year": 2011,
+        "stops": 5,
+        "stops_wet": 0,
+        "route_km": 21.2,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "khlong-san-district",
+        "mode": "bus",
+        "year": 2006,
+        "stops": 68,
+        "stops_wet": 0,
+        "route_km": 235.918,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "khlong-san-district",
+        "mode": "bus",
+        "year": 2010,
+        "stops": 68,
+        "stops_wet": 0,
+        "route_km": 235.918,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "khlong-san-district",
+        "mode": "bus",
+        "year": 2011,
+        "stops": 68,
+        "stops_wet": 49,
+        "route_km": 235.918,
+        "route_km_wet": 202.097
+      },
+      {
+        "area_id": "khlong-san-district",
+        "mode": "ferry",
+        "year": 2006,
+        "stops": 5,
+        "stops_wet": 0,
+        "route_km": 10.5,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "khlong-san-district",
+        "mode": "ferry",
+        "year": 2010,
+        "stops": 5,
+        "stops_wet": 0,
+        "route_km": 10.5,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "khlong-san-district",
+        "mode": "ferry",
+        "year": 2011,
+        "stops": 5,
+        "stops_wet": 1,
+        "route_km": 10.5,
+        "route_km_wet": 0.104
+      },
+      {
+        "area_id": "khlong-san-district",
+        "mode": "light_rail",
+        "year": 2006,
+        "stops": 2,
+        "stops_wet": 0,
+        "route_km": 4.2,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "khlong-san-district",
+        "mode": "light_rail",
+        "year": 2010,
+        "stops": 2,
+        "stops_wet": 0,
+        "route_km": 4.2,
+        "route_km_wet": 0.0
+      },
+      {
+        "area_id": "khlong-san-district",
+        "mode": "light_rail",
+        "year": 2011,
+        "stops": 2,
+        "stops_wet": 0,
+        "route_km": 4.2,
+        "route_km_wet": 2.6
+      },
+      {
+        "area_id": "min-buri-district",
+        "mode": "bus",
+        "year": 2006,
+        "stops": 208,
+        "stops_wet": 19,
+        "route_km": 777.875,
+        "route_km_wet": 110.837
+      },
+      {
+        "area_id": "min-buri-district",
+        "mode": "bus",
+        "year": 2010,
+        "stops": 208,
+        "stops_wet": 4,
+        "route_km": 777.875,
+        "route_km_wet": 27.037
+      },
+      {
+        "area_id": "min-buri-district",
+        "mode": "bus",
+        "year": 2011,
+        "stops": 208,
+        "stops_wet": 119,
+        "route_km": 777.875,
+        "route_km_wet": 611.893
+      },
+      {
+        "area_id": "sai-mai-district",
+        "mode": "bus",
+        "year": 2006,
+        "stops": 115,
+        "stops_wet": 6,
+        "route_km": 117.784,
+        "route_km_wet": 12.9
+      },
+      {
+        "area_id": "sai-mai-district",
+        "mode": "bus",
+        "year": 2010,
+        "stops": 115,
+        "stops_wet": 1,
+        "route_km": 117.784,
+        "route_km_wet": 2.0
+      },
+      {
+        "area_id": "sai-mai-district",
+        "mode": "bus",
+        "year": 2011,
+        "stops": 115,
+        "stops_wet": 110,
+        "route_km": 117.784,
+        "route_km_wet": 116.684
+      }
+    ]
+  },
+  "inputs": {
+    "satellite_tiles": {
+      "2010": {
+        "file": "yearlyClassification2010-0000240000-0001120000.tif",
+        "sha256": "85f80c88c4dab0c3bccc1ca8098be7a7e4a639ddf0aed716608aa2db99d76429"
+      },
+      "2011": {
+        "file": "yearlyClassification2011-0000240000-0001120000.tif",
+        "sha256": "1f86e731c13e87e254bce919ac5d127d6bf0c265ed0aa77dc9dc6701c8bf8227"
+      },
+      "2012": {
+        "file": "yearlyClassification2012-0000240000-0001120000.tif",
+        "sha256": "3196cfb401c53bd90c607c48f2dcd8cb29aa9c21ae33364ca8c665de4136d31b"
+      },
+      "2020": {
+        "file": "yearlyClassification2020-0000240000-0001120000.tif",
+        "sha256": "61ba92f852a3da865d495ef7741cc534b9768ae58c3707f78a6929d97f059fc9"
+      }
+    },
+    "mapped_extents": {
+      "file": "flood_extent_gistda.parquet",
+      "sha256": "61c911cffc99e28bd4da85c86b47d633a3ab8c133f2653515f722e565faa8499",
+      "source_id": "mitrearth-provincial-geohazard-bangkok"
+    }
+  },
+  "caveats": [
+    "Location in observed or mapped water, not a model of service disruption or closure.",
+    "The feed does not say whether a line is elevated, at grade or underground; all are counted alike.",
+    "The network is that of the feed's 2019-2020 calendar; lines opened since are absent.",
+    "Yearly satellite water includes rivers and canals. Ferry piers stand at water by design, and a stop wet in every year is permanent water or a misplaced point, not flooding.",
+    "A stop is tested by the 30 m pixel under it; 'wet or adjacent' widens that to the nine pixels around it.",
+    "Route length is the length of the feed's service shapes, so a street used by several routes counts once per shape.",
+    "A stop served by two modes is counted under each."
+  ]
+}

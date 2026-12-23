@@ -76,6 +76,10 @@ holder before work assigned to that role starts.
 | P1 | BKK-054 — GSW water-share denominator (yearly code 0 is mostly never-water) | IN PROGRESS | Implementer (BKK-054b PR), then paper owner | — |
 | P1 | BKK-055 — site flood views: the flood, trips cut off, flood observations | IN PROGRESS | Implementer (BKK-055a design PR), then app owner | BKK-055h waits on PR #94 for 2010/2011 |
 | P1 | BKK-056 — point-observation skill check with a baseline ladder | READY | Implementer (BKK-056b); Data steward (BKK-056c) | BKK-056c on an admitted point-observation source |
+| P2 | BKK-057a — transit exposed to observed flooding | IN PROGRESS | Implementer (PR open, stacked on BKK-039a) | BKK-039a (the `permitted` status) |
+| P2 | BKK-057b — transit exposure on the site map | READY | App owner | BKK-057a |
+| P2 | BKK-057c — OTP traffic zones as a reporting geography | READY | Implementer | BKK-039a |
+| P2 | BKK-057d — MRT station ridership as time-of-day evidence | PARKED | Mobility owner | a rail mode in the model |
 
 ## P0 — evidence needed before stronger scientific or citywide claims
 
@@ -468,6 +472,44 @@ options listed below are kept as the record of what was offered.
 - Add wrong-AOI network, building and population version-label negatives.
 - Tighten the parked error-message assertion and rename the misleading test
   helper without changing production behaviour.
+
+### BKK-057 — Use the transit and zone files the project holds
+
+North's decisions, 24 December 2026: the GTFS feeds, OTP's traffic zones and
+2017 zone table, and MRTA's station ridership are registered as `permitted`,
+and values derived from them may be published. Transit exposure is built first.
+The model has no transit mode and none of this adds one.
+
+#### BKK-057a — Transit exposed to observed flooding
+
+- Stage the Namtang GTFS feed (bus, metro, light rail, rail, ferry) as stops
+  and route shapes, pinned by hash and read without extracting the zip.
+- Report which stops and route pieces stood in observed water: the JRC yearly
+  satellite water citywide for 2010, 2011, 2012 and 2020, and the mapped flood
+  extents for 2006, 2010 and 2011 inside the four pilot areas only. The 2011
+  mapped extent outside the pilots stays held out (BKK-053 D1).
+- Report ferry piers and stops wet in every year apart from the rest.
+- Evidence: `data/curated/city/transit_flood_exposure.json`; method and limits
+  in [`docs/TRANSIT_EXPOSURE.md`](docs/TRANSIT_EXPOSURE.md). It is location in
+  observed water, not a model of service disruption.
+
+#### BKK-057b — Show transit exposure on the site map
+
+- Serve the per-stop and per-segment tables BKK-057a writes and draw them on
+  the observed-and-assets screen, with the same caveats on screen.
+
+#### BKK-057c — OTP traffic zones as a reporting geography
+
+- Stage OTP's eBUM traffic zones (727 in Bangkok, across all 50 districts) and
+  the 2017 zone table of population, households, income and study places.
+- Decide with North whether the zone population is a second control for
+  BKK-034 or a reporting layer only.
+
+#### BKK-057d — MRT station ridership as time-of-day evidence
+
+- MRT Blue Line hourly entries and exits by station, for months in 2019, 2020
+  and 2024. Parked: the model cannot produce a comparable number until it has
+  a rail mode.
 
 ### BKK-050 — Complete manuscript metadata and data attribution
 
