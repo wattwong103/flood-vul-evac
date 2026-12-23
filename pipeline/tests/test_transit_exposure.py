@@ -30,13 +30,18 @@ X0, Y_TOP = 663000.0, 1517300.0
 Y = 1517150.0  # a row through the middle of the mask
 
 
-def _mask(wet_years: tuple[int, ...] = (2011,)):
-    """A 10-row by 20-column mask. Column 10 is water in the given years only."""
+def _mask(wet_years: tuple[int, ...] = (2011,), column: int = 10, flood: dict[int, int] | None = None):
+    """A 10-row by 20-column mask. ``column`` is water in the given years only.
+
+    ``flood`` adds one more wet column in single years: {year: column}.
+    """
 
     def water_mask(year: int):
         mask = np.zeros((10, 20), dtype=bool)
         if year in wet_years:
-            mask[:, 10] = True
+            mask[:, column] = True
+        if flood and year in flood:
+            mask[:, flood[year]] = True
         return mask, from_origin(X0, Y_TOP, 30.0, 30.0), CRS
 
     return water_mask
@@ -101,17 +106,57 @@ def test_a_stop_is_wet_when_the_pixel_under_it_is_water(monkeypatch: pytest.Monk
     assert stops["in_area"].to_dict()["off_the_map"] is False
 
 
-def test_route_segments_are_tested_along_their_length(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_piece_follows_the_shape_round_its_bends() -> None:
+    """A piece is the stretch of the shape itself, not a straight line between its ends."""
+    bent = gpd.GeoDataFrame(
+        {"shape_id": ["there_and_back", "zigzag"], "mode": "bus"},
+        geometry=[
+            # 40 m out, 40 m back, 20 m north: 100 m of route whose ends are 20 m apart
+            LineString([(X0, Y), (X0 + 40, Y), (X0, Y), (X0, Y + 20)]),
+            LineString([(X0, Y), (X0 + 60, Y), (X0 + 60, Y + 80), (X0 + 120, Y + 80), (X0 + 120, Y)]),  # 280 m
+        ],
+        crs=CRS,
+    )
+
+    segments = te.segment_shapes(bent, analysis_crs=CRS)
+
+    one = segments[segments["shape_id"] == "there_and_back"]
+    assert len(one) == 1 and one["length_m"].iloc[0] == pytest.approx(100.0)
+    assert one.geometry.iloc[0].length == pytest.approx(100.0)  # a chord would be 20 m
+    assert list(one.geometry.iloc[0].coords)[1] == pytest.approx((X0 + 40, Y))  # the far point is kept
+    zigzag = segments[segments["shape_id"] == "zigzag"]
+    assert zigzag["length_m"].tolist() == pytest.approx([100.0, 100.0, 80.0])
+    assert zigzag.geometry.length.tolist() == pytest.approx([100.0, 100.0, 80.0])
+    # the second piece runs 100..200 m along the shape: up the last 40 m of the rise, then along the top
+    assert list(zigzag.geometry.iloc[1].coords) == pytest.approx(
+        [(X0 + 60, Y + 40), (X0 + 60, Y + 80), (X0 + 120, Y + 80)]
+    )
+
+
+def test_wet_route_length_is_the_share_of_samples_in_water(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(observed_evac, "water_mask", _mask())
     segments = te.segment_shapes(_shapes(), analysis_crs=CRS)
 
     flagged = te.flag_satellite_segments(segments, years=(2011,), area=AREA)
 
     crossing = flagged[flagged["shape_id"] == "crossing"]
-    # Segments run 0-100, 100-200, ... The canal is at 300-330: the third segment ends in it
-    # and the fourth starts in it. Each is tested at its start, middle and end.
-    assert crossing["wet_2011"].tolist() == [False, False, True, True, False, False]
+    # Pieces run 0-100, 100-200, ... Each is sampled at 12.5, 37.5, 62.5 and 87.5 m, and each sample
+    # stands for a quarter of the piece. The canal is at 300-330: only the sample at 312.5 is in it.
+    assert crossing["wet_share_2011"].tolist() == pytest.approx([0, 0, 0, 0.25, 0, 0])
+    assert crossing["wet_2011"].tolist() == [False, False, False, True, False, False]
     assert not flagged[flagged["shape_id"] == "dry_street"]["wet_2011"].any()
+
+
+def test_a_canal_one_pixel_wide_is_never_stepped_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Samples are 25 m apart, closer than a 30 m pixel is wide, wherever the canal falls."""
+    for column in range(1, 19):
+        monkeypatch.setattr(observed_evac, "water_mask", _mask(column=column))
+        segments = te.segment_shapes(_shapes().iloc[[0]], analysis_crs=CRS)
+
+        flagged = te.flag_satellite_segments(segments, years=(2011,), area=AREA)
+
+        wet_m = float((flagged["wet_share_2011"] * flagged["length_m"]).sum())
+        assert wet_m in (25.0, 50.0), column  # the true crossing is 30 m
 
 
 def test_summary_counts_stops_and_route_length_by_mode_and_year(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,8 +170,8 @@ def test_summary_counts_stops_and_route_length_by_mode_and_year(monkeypatch: pyt
     # Bus: "in_canal" and "beside_canal" are inside the area; "off_the_map" is not counted.
     assert row.loc[("bus", 2011), ["stops", "stops_wet", "stops_wet_or_adjacent"]].tolist() == [2, 1, 2]
     assert row.loc[("bus", 2011), "stops_wet_share"] == pytest.approx(0.5)
-    assert row.loc[("bus", 2011), ["route_km", "route_km_wet"]].tolist() == pytest.approx([0.6, 0.2])
-    assert row.loc[("bus", 2011), ["shapes", "shapes_with_a_wet_segment"]].tolist() == [1, 1]
+    assert row.loc[("bus", 2011), ["route_km", "route_km_wet"]].tolist() == pytest.approx([0.6, 0.025])
+    assert row.loc[("bus", 2011), ["shapes", "shapes_touching_water"]].tolist() == [1, 1]
     # A stop served by two modes counts under each.
     assert row.loc[("metro", 2011), ["stops", "stops_wet", "stops_wet_or_adjacent"]].tolist() == [2, 0, 1]
     assert row.loc[("metro", 2011), "route_km_wet"] == pytest.approx(0.0)
@@ -135,15 +180,28 @@ def test_summary_counts_stops_and_route_length_by_mode_and_year(monkeypatch: pyt
     assert row.loc[("bus", 2012), "stops_wet"] == 0
 
 
-def test_stops_wet_in_every_year_are_set_apart_as_permanent_water(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(observed_evac, "water_mask", _mask(wet_years=(2011, 2012)))
+def test_water_present_in_every_year_is_reported_apart_from_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A canal is wet in both years; column 14 (x 420-450) is wet in 2011 only."""
+    monkeypatch.setattr(observed_evac, "water_mask", _mask(wet_years=(2011, 2012), flood={2011: 14}))
+    stops = gpd.GeoDataFrame(
+        {"stop_id": ["in_canal", "in_flood", "dry"], "modes": "bus", "served": True},
+        geometry=[Point(X0 + 315, Y), Point(X0 + 435, Y), Point(X0 + 100, Y)],
+        crs=CRS,
+    )
+    stops = te.flag_satellite_stops(stops, years=(2011, 2012), area=AREA, analysis_crs=CRS)
+    segments = te.flag_satellite_segments(te.segment_shapes(_shapes(), analysis_crs=CRS), years=(2011, 2012), area=AREA)
 
-    stops = te.flag_satellite_stops(_stops(), years=(2011, 2012), area=AREA, analysis_crs=CRS).set_index("stop_id")
+    assert stops.set_index("stop_id")["always_wet"].to_dict() == {"in_canal": True, "in_flood": False, "dry": False}
+    row = pd.DataFrame(te.summarise_satellite(stops, segments, years=(2011, 2012))).set_index(["mode", "year"])
 
-    assert stops["always_wet"].to_dict()["in_canal"] is True  # water in both years: not a flood
-    assert stops["always_wet"].to_dict()["dry"] is False
-    counts = te.always_wet_by_mode(stops.reset_index())
-    assert counts == {"bus": 1, "ferry": 1}
+    # 2011: both stops are wet, but only one of them is wet in that year and not in every year.
+    assert row.loc[("bus", 2011), ["stops_wet", "stops_wet_every_year", "stops_wet_not_every_year"]].tolist() == [2, 1, 1]
+    assert row.loc[("bus", 2012), ["stops_wet", "stops_wet_every_year", "stops_wet_not_every_year"]].tolist() == [1, 1, 0]
+    # Route: one 25 m sample in the canal (both years) and one in the 2011-only water.
+    assert row.loc[("bus", 2011), ["route_km_wet", "route_km_wet_every_year", "route_km_wet_not_every_year"]].tolist() \
+        == pytest.approx([0.05, 0.025, 0.025])
+    assert row.loc[("bus", 2012), ["route_km_wet", "route_km_wet_every_year", "route_km_wet_not_every_year"]].tolist() \
+        == pytest.approx([0.025, 0.025, 0.0])
 
 
 # --------------------------------------------------------------------------
@@ -215,9 +273,28 @@ def test_mapped_summary_reports_each_pilot_and_year(monkeypatch: pytest.MonkeyPa
     row = rows.set_index(["area_id", "mode", "year"])
 
     assert row.loc[("pilot_west", "bus", 2011), ["stops", "stops_wet"]].tolist() == [2, 1]
-    # The crossing's first two segments (0-100, 100-200) have their middles in pilot_west.
-    # The 2011 extent starts at x = 100: the first ends on it and the second lies in it.
-    assert row.loc[("pilot_west", "bus", 2011), ["route_km", "route_km_wet"]].tolist() == pytest.approx([0.2, 0.2])
+    # The crossing's first two pieces (0-100, 100-200) have their middles in pilot_west.
+    # The 2011 extent starts at x = 100: no sample of the first is in it, and every sample of the second is.
+    assert row.loc[("pilot_west", "bus", 2011), ["route_km", "route_km_wet"]].tolist() == pytest.approx([0.2, 0.1])
     assert row.loc[("pilot_east", "metro", 2010), ["stops", "stops_wet"]].tolist() == [1, 1]
     assert row.loc[("pilot_west", "bus", 2010), "stops_wet"] == 0
     assert set(rows["area_id"]) == {"pilot_west", "pilot_east"}  # nothing is reported outside the pilots
+
+
+def test_a_route_piece_outside_the_pilots_carries_no_mapped_value() -> None:
+    clipped = te.clip_extents_to_areas(EXTENTS, PILOTS)
+    segments = te.segment_shapes(_shapes().iloc[[0]], analysis_crs=CRS)
+
+    flagged = te.flag_mapped_segments(segments, clipped, PILOTS, years=(2011,))
+
+    # Pieces 3 and 4 (200-400 m) lie between the pilots, inside the 2011 extent.
+    assert flagged["area_id"].tolist() == ["pilot_west", "pilot_west", None, None, "pilot_east", "pilot_east"]
+    assert flagged["mapped_wet_2011"].tolist() == [False, True, None, None, False, False]
+    assert flagged["mapped_wet_share_2011"].iloc[[0, 1, 4, 5]].tolist() == pytest.approx([0.0, 1.0, 0.0, 0.0])
+    assert flagged["mapped_wet_share_2011"].iloc[[2, 3]].isna().all()  # not tested, so not zero
+
+
+def test_a_mapped_year_missing_from_the_layer_is_an_error_not_a_dry_year() -> None:
+    with pytest.raises(ValueError, match="2006"):
+        te.require_years(EXTENTS, (2006, 2010, 2011))
+    te.require_years(EXTENTS, (2010, 2011))
