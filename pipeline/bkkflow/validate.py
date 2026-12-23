@@ -311,7 +311,7 @@ def check_building_heights(buildings: pd.DataFrame) -> Check:
     """Height must be evidenced or explicitly unknown, never defaulted."""
     if buildings.empty:
         return Check("buildings.height_provenance", "height has provenance", True, "no buildings", 0)
-    valid_sources = {"osm_height", "osm_building_levels", "unknown"}
+    valid_sources = {"osm_height", "bma_storeys", "osm_building_levels", "unknown"}
     unknown_sources = set(buildings["height_source"].unique()) - valid_sources
     missing = int((buildings["height_source"] == "unknown").sum())
     return Check(
