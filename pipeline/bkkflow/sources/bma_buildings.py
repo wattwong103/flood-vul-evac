@@ -19,6 +19,7 @@ the polygon that holds its coordinate and has the same footprint area.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import geopandas as gpd
@@ -26,11 +27,18 @@ import numpy as np
 import pandas as pd
 import shapely
 
+from ..util import STAGED_DIR, ensure_dir, licence_snapshot_text, read_json, sha256_file, utc_now_iso, write_json
+from .registry import SourceRegistry, load_registry
+
 SOURCE_ID = "bma-building-footprints-storeys"
 
 #: The only table columns ever read. Names, house numbers and addresses are
 #: absent on purpose; a test pins this list.
 TABLE_COLUMNS = ("BL_NSTOREY", "BL_USE", "BL_MATL", "BL_DISTRIC", "Shape_Area", "xcoord", "ycoord")
+
+STAGED_PATH = STAGED_DIR / "bma_buildings"
+REFERENCE_FILE = "buildings.parquet"
+PROVENANCE_FILE = "provenance.json"
 
 #: A table row describes a polygon only when their footprint areas agree to
 #: this many square metres. On the first 200,000 source rows the areas agreed
@@ -160,3 +168,83 @@ def join_polygons_to_table(
         "near_distance_m": near_distance_m,
     }
     return joined, report
+
+
+def read_table(path: str | Path) -> pd.DataFrame:
+    """Read the attribute table, loading ``TABLE_COLUMNS`` and nothing else."""
+    return pd.read_csv(
+        path,
+        usecols=list(TABLE_COLUMNS),
+        dtype={"BL_USE": str, "BL_MATL": str, "BL_DISTRIC": str},
+        encoding="utf-8-sig",
+    )[list(TABLE_COLUMNS)]
+
+
+def _file_record(path: Path) -> dict[str, Any]:
+    # The file name only: a machine path would differ on every computer.
+    return {"file": path.name, "sha256": sha256_file(path), "bytes": path.stat().st_size}
+
+
+def _crs_label(crs: Any) -> str:
+    epsg = crs.to_epsg()
+    return f"EPSG:{epsg}" if epsg else crs.to_wkt()
+
+
+def stage(
+    *,
+    polygons_path: str | Path,
+    table_path: str | Path,
+    out_dir: str | Path | None = None,
+    registry: SourceRegistry | None = None,
+) -> dict[str, Any]:
+    """Join the source files and write the storey reference with its provenance.
+
+    The registry gate runs first, so a source that is not approved or permitted
+    writes nothing.
+    """
+    source = (registry or load_registry()).require_usable([SOURCE_ID])[0]
+    polygons_path, table_path = Path(polygons_path), Path(table_path)
+
+    polygons = gpd.read_file(polygons_path)[["geometry"]]
+    if polygons.crs is None or not polygons.crs.is_projected:
+        raise ValueError("the building polygons need a projected CRS in metres to be joined by area")
+    joined, report = join_polygons_to_table(polygons, read_table(table_path))
+
+    target = ensure_dir(Path(out_dir or STAGED_PATH))
+    reference_path = target / REFERENCE_FILE
+    joined.to_parquet(reference_path, index=False)
+    provenance: dict[str, Any] = {
+        "source_id": source.source_id,
+        "status": source.status,
+        "licence_snapshot": licence_snapshot_text(source.licence, source.raw.get("licence_url")),
+        "permission_basis": source.raw.get("permission_basis", ""),
+        "attribution": source.raw.get("attribution", ""),
+        "staged_at": utc_now_iso(),
+        "inputs": {"polygons": _file_record(polygons_path), "table": _file_record(table_path)},
+        "columns_read": list(TABLE_COLUMNS),
+        "storey_range": [STOREY_MIN, STOREY_MAX],
+        "join": report,
+        "output": {
+            "file": REFERENCE_FILE,
+            "sha256": sha256_file(reference_path),
+            "rows": int(len(joined)),
+            "crs": _crs_label(joined.crs),
+        },
+    }
+    write_json(target / PROVENANCE_FILE, provenance)
+    return provenance
+
+
+def load_staged(out_dir: str | Path | None = None) -> tuple[gpd.GeoDataFrame, dict[str, Any]]:
+    """Return the staged reference, refusing a file that no longer matches its record."""
+    target = Path(out_dir or STAGED_PATH)
+    reference_path = target / REFERENCE_FILE
+    provenance_path = target / PROVENANCE_FILE
+    if not reference_path.is_file() or not provenance_path.is_file():
+        raise FileNotFoundError(
+            f"no staged BMA building reference in {target.name}/; run pipeline/stage_bma_buildings.py first"
+        )
+    provenance = read_json(provenance_path)
+    if sha256_file(reference_path) != provenance.get("output", {}).get("sha256"):
+        raise ValueError("the staged BMA building reference has changed since it was staged")
+    return gpd.read_parquet(reference_path), provenance
