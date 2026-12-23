@@ -1,8 +1,13 @@
 """Source registry: the licence gate every stage must pass.
 
 The project's core data rule is two-part: a source must be publicly accessible
-*and* explicitly reusable. Only ``approved`` resources may be ingested. A
-``verify`` resource may be referenced in documentation, never in a run.
+*and* explicitly reusable. Only ``approved`` resources pass ``require_approved``.
+A ``verify`` resource may be referenced in documentation, never in a run.
+
+A ``permitted`` resource is not publicly downloadable but is held under a
+permission the registry records in ``permission_basis``. It never passes
+``require_approved``; a stage that is allowed to read one asks
+``require_usable`` instead, so the looser gate is opted into by name.
 """
 
 from __future__ import annotations
@@ -17,10 +22,12 @@ from ..util import DATA_DIR, read_json
 REGISTRY_PATH = DATA_DIR / "source-registry.json"
 
 APPROVED = "approved"
+PERMITTED = "permitted"
 VERIFY = "verify"
 REJECTED = "rejected"
 
-STATUS_VALUES = (APPROVED, VERIFY, REJECTED)
+STATUS_VALUES = (APPROVED, PERMITTED, VERIFY, REJECTED)
+USABLE_STATUSES = (APPROVED, PERMITTED)
 
 
 class LicenceGateError(RuntimeError):
@@ -41,6 +48,11 @@ class Source:
     @property
     def is_approved(self) -> bool:
         return self.status == APPROVED
+
+    @property
+    def is_usable(self) -> bool:
+        """Approved, or held under a recorded permission."""
+        return self.status in USABLE_STATUSES
 
     def manifest_entry(
         self,
@@ -75,6 +87,8 @@ class SourceRegistry:
             status = item.get("status", VERIFY)
             if status not in STATUS_VALUES:
                 raise ValueError(f"{item.get('source_id')}: unknown status {status!r}")
+            if status == PERMITTED and not str(item.get("permission_basis", "")).strip():
+                raise ValueError(f"{source_id}: a permitted source must state its permission_basis")
             self._sources[source_id] = Source(
                 source_id=source_id,
                 agency=item.get("agency", ""),
@@ -102,6 +116,17 @@ class SourceRegistry:
 
     def require_approved(self, source_ids: Iterable[str]) -> list[Source]:
         """Validate that every id is approved, or raise with the full reason."""
+        return self._require(source_ids, lambda source: source.is_approved)
+
+    def require_usable(self, source_ids: Iterable[str]) -> list[Source]:
+        """Validate that every id is approved or permitted, or raise with the reason.
+
+        Only a stage written to read a permitted source calls this. Everything
+        else keeps calling ``require_approved``.
+        """
+        return self._require(source_ids, lambda source: source.is_usable)
+
+    def _require(self, source_ids: Iterable[str], admitted) -> list[Source]:
         resolved: list[Source] = []
         problems: list[str] = []
         for source_id in source_ids:
@@ -110,7 +135,7 @@ class SourceRegistry:
             except KeyError:
                 problems.append(f"{source_id}: not in registry")
                 continue
-            if not source.is_approved:
+            if not admitted(source):
                 problems.append(
                     f"{source_id}: status={source.status} licence={source.licence!r} "
                     f"notes={source.raw.get('notes', '')}"
