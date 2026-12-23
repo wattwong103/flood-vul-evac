@@ -6,8 +6,9 @@ Made-up people and made-up population. One province, worked by hand:
            25-44: 2 people, pop 400     45-59: 1 person, pop 200     60+: 2 people, pop 200
     women  nobody answered; population 500 across the bands
 
-With a minimum of 2 people per cell, 5-14 joins 15-24 (3 people for 400) and
-45-59 joins 60+ (3 people for 400).
+With a minimum of 2 people per cell: nobody answered for men 5-14, so those 100
+are uncovered and nobody stands for them; 45-59 has one man, too few, and joins
+60+ (3 people for 400). No woman answered, so all 500 women are uncovered.
 """
 
 from __future__ import annotations
@@ -55,10 +56,10 @@ def test_age_bands_cover_five_and_over() -> None:
 def test_each_person_stands_for_their_cell_population_shared_equally() -> None:
     weights, _ = sw.post_stratify(_people(), _margins(), minimum_cell=2)
 
-    assert weights.loc[[0, 1, 2]].tolist() == pytest.approx([400 / 3] * 3)  # 5-14 joined 15-24
+    assert weights.loc[[0, 1, 2]].tolist() == pytest.approx([100.0] * 3)  # 15-24 only: not stretched over 5-14
     assert weights.loc[[3, 4]].tolist() == pytest.approx([200.0, 200.0])  # 25-44 stands alone
     assert weights.loc[[5, 6, 7]].tolist() == pytest.approx([400 / 3] * 3)  # 45-59 joined 60+
-    assert weights.sum() == pytest.approx(1200.0)
+    assert weights.sum() == pytest.approx(1100.0)
 
 
 def test_people_outside_the_frame_get_no_weight_and_are_counted() -> None:
@@ -74,39 +75,41 @@ def test_people_outside_the_frame_get_no_weight_and_are_counted() -> None:
 def test_merged_and_uncovered_cells_are_reported_never_imputed() -> None:
     _, report = sw.post_stratify(_people(), _margins(), minimum_cell=2)
 
-    assert report["merged_cells"] == [
-        {"province_code": 10, "sex": "male", "age_bands": ["5-14", "15-24"], "respondents": 3},
-        {"province_code": 10, "sex": "male", "age_bands": ["45-59", "60+"], "respondents": 3},
-    ]
-    # No woman answered: that population is uncovered, and nobody's weight is stretched to cover it.
-    assert report["uncovered_cells"] == [
-        {"province_code": 10, "sex": "female", "age_bands": ["5-14", "15-24", "25-44", "45-59", "60+"], "population": 500.0},
-    ]
+    # A thin band joins the next band that has people. The report names the cell, with no count.
+    assert report["merged_cells"] == [{"province_code": 10, "sex": "male", "age_bands": ["45-59", "60+"]}]
+    # A band nobody answered for is uncovered. It is never folded into a neighbour.
+    uncovered = report["uncovered_cells"]
+    assert {"province_code": 10, "sex": "male", "age_bands": ["5-14"], "population": 100.0} in uncovered
+    assert sum(cell["population"] for cell in uncovered) == pytest.approx(600.0)  # and all 500 women
+    assert {cell["sex"] for cell in uncovered} == {"male", "female"}
     assert report["population_total"] == pytest.approx(1700.0)
-    assert report["population_covered"] == pytest.approx(1200.0)
-    assert report["coverage_share"] == pytest.approx(1200 / 1700, abs=1e-4)
+    assert report["population_covered"] == pytest.approx(1100.0)
+    assert report["coverage_share"] == pytest.approx(1100 / 1700, abs=1e-4)
 
 
 def test_effective_sample_size_shows_what_the_weights_cost() -> None:
     _, report = sw.post_stratify(_people(), _margins(), minimum_cell=2)
 
-    # (sum w)^2 / sum w^2 = 1200^2 / (6 * (400/3)^2 + 2 * 200^2)
-    assert report["effective_sample_size"] == pytest.approx(1200**2 / (6 * (400 / 3) ** 2 + 2 * 200**2), abs=1e-2)
+    # (sum w)^2 / sum w^2 = 1100^2 / (3 * 100^2 + 2 * 200^2 + 3 * (400/3)^2)
+    expected = 1100**2 / (3 * 100**2 + 2 * 200**2 + 3 * (400 / 3) ** 2)
+    assert report["effective_sample_size"] == pytest.approx(expected, abs=1e-2)
     assert report["effective_sample_size"] < report["persons_weighted"]
-    assert report["largest_weight"] == pytest.approx(200.0)
-    assert report["smallest_weight"] == pytest.approx(400 / 3, abs=1e-3)
+    # A weight divided into the public population gives a cell's count, so no weight is reported.
+    assert not [key for key in report if "weight" in key and key != "persons_weighted"]
 
 
-def test_a_group_still_too_small_after_merging_is_weighted_and_flagged() -> None:
+def test_a_group_still_too_small_after_merging_gets_no_weight() -> None:
+    """One person cannot stand for a whole province, and their weight would give their cell away."""
     people = _people().iloc[[3]]  # one man aged 30 is everyone
     margins = _margins()[lambda m: m["sex"] == "male"]
 
     weights, report = sw.post_stratify(people, margins, minimum_cell=2)
 
-    assert weights.tolist() == pytest.approx([1200.0])
-    assert report["thin_cells"] == [
-        {"province_code": 10, "sex": "male", "age_bands": ["5-14", "15-24", "25-44", "45-59", "60+"], "respondents": 1},
-    ]
+    assert weights.empty
+    assert report["thin_cells"] == [{"province_code": 10, "sex": "male", "age_bands": ["25-44"], "population": 400.0}]
+    assert report["persons_weighted"] == 0
+    assert report["persons_in_thin_cells"] == 1
+    assert report["population_covered"] == pytest.approx(0.0)
 
 
 def test_margins_must_be_complete_and_positive() -> None:
@@ -116,6 +119,9 @@ def test_margins_must_be_complete_and_positive() -> None:
     negative = _margins().assign(population=-1)
     with pytest.raises(ValueError, match="negative"):
         sw.post_stratify(_people(), negative)
+    mislabelled = _margins().replace({"age_band": {"60+": "60 plus"}})
+    with pytest.raises(ValueError, match="age band"):
+        sw.post_stratify(_people(), mislabelled)
 
 
 # --------------------------------------------------------------------------
@@ -130,15 +136,17 @@ def test_margins_for_both_sexes_together_weight_by_province_and_age_only() -> No
 
     weights, report = sw.post_stratify(people, margins, minimum_cell=2)
 
-    # 5-14 joins 15-24: three people for 200 + 400. 45-59 joins 60+: three for 300 + 300.
+    # 15-24: three people for 400. 45-59 joins 60+: three for 300 + 300. Nobody answered for 5-14.
     # 25-44 holds 500 people and three respondents: persons 3 and 4, and person 102,
     # whose sex was not recorded but is not needed here.
-    assert weights.loc[[0, 1, 2]].tolist() == pytest.approx([200.0] * 3)
+    assert weights.loc[[0, 1, 2]].tolist() == pytest.approx([400 / 3] * 3)
     assert weights.loc[[3, 4, 102]].tolist() == pytest.approx([500 / 3] * 3)
     assert weights.loc[[5, 6, 7]].tolist() == pytest.approx([200.0] * 3)
     assert report["stratified_by_sex"] is False
     assert report["persons_outside_frame"]["sex_missing"] == 0
-    assert report["uncovered_cells"] == []
+    assert report["uncovered_cells"] == [
+        {"province_code": 10, "sex": "all", "age_bands": ["5-14"], "population": 200.0},
+    ]
 
 
 def test_margins_with_a_sex_split_say_so() -> None:
