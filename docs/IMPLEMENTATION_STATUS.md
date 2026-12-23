@@ -250,6 +250,28 @@ provides a 2017 control of 1.97 trips/person/day. The paper's legacy pilot audit
 found 3.712, plus missing modal alternatives. This rejects a calibrated-mobility
 claim; post-hoc multiplication alone cannot repair mode/destination behaviour.
 
+### BMA building storeys — 24 December 2026 (BKK-039a)
+
+The Bangkok Metropolitan Administration building survey is registered as a
+`permitted` source: the project holds the files under a recorded permission,
+they are not publicly downloadable, and they never pass the approved gate.
+`pipeline/stage_bma_buildings.py` joins the attribute-free polygons to the
+attribute table on location and footprint area (2,037,949 of 2,037,963 rows
+matched; 2,034,090 buildings after stacked duplicate polygons collapse) and
+reads no name, house-number or address field.
+
+A run uses the storeys only when its configuration names the source under
+`building_storeys`. No tracked configuration does, so every existing run and
+released bundle is unchanged. With the source, a footprint takes the storey
+count of the BMA building under its interior point, ranked above OSM levels and
+below a tagged OSM height, and converted at the stated 3.0 m per storey.
+`data/curated/city/building_storeys_agreement.json` records the effect on the
+city footprints: height evidence rises from 8.1% to 72.5%, and BMA storeys are
+within one storey of OSM levels for 85.3% of 17,691 footprints carrying both.
+BMA reads lower than OSM on tall buildings (about 2 storeys at 8–22 levels,
+about 14 at 23 or more). Both are evidence, not ground truth. The survey dates
+from about 2016–2017, so a building rebuilt since can carry a stale count.
+
 ## Remaining concerns, acceptance gates and owners
 
 Owners below identify the next role; no external organisation has accepted an

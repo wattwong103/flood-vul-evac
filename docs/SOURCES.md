@@ -14,6 +14,10 @@ Reviewed 2026-09-29.
 - WorldPop. *Thailand age and sex structures, 2026, R2025A v1, 100 m.* CC BY 4.0. https://hub.worldpop.org/geodata/summary?id=83424
 - WorldPop. *Population Counts, Global2 R2025A*. CC BY 4.0. https://hub.worldpop.org/project/categories?id=3
 
+## Held under permission, not publicly downloadable
+
+- Bangkok Metropolitan Administration. *Building footprints with storey count, use code and material, all 50 districts.* No written licence on file. Provided to Chulalongkorn University for research; use in this project, including building-level values in public outputs, confirmed by North on 2026-12-23. Registry status `permitted`: a run uses it only when its configuration names it, and the raw files are never committed or redistributed. Building names, house numbers and addresses are never read. Survey date not stated; landmark buildings bracket it to about 2016–2017.
+
 ## Methods and software
 
 - Kassis, T., Agarwal, V., He, Y., Patel, D., & Brueckner, A. M. (2026). *Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents*. arXiv:2609.00065. https://doi.org/10.48550/arXiv.2609.00065
