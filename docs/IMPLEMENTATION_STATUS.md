@@ -261,8 +261,11 @@ matched; 2,034,090 buildings after stacked duplicate polygons collapse) and
 reads no name, house-number or address field.
 
 A run uses the storeys only when its configuration names the source under
-`building_storeys`. No tracked configuration does, so every existing run and
-released bundle is unchanged. With the source, a footprint takes the storey
+`building_storeys`. The city configuration names it (North, 24 December 2026);
+the four pilot areas and the legacy pilot do not, so every released bundle is
+unchanged. A verification city run with the source on published and passed
+validation on 24 December 2026 (8 of 8 checks, 273,769 footprints, 193,543
+with BMA storeys); it is not an admitted city result. With the source, a footprint takes the storey
 count of the BMA building under its interior point, ranked above OSM levels and
 below a tagged OSM height, and converted at the stated 3.0 m per storey.
 `data/curated/city/building_storeys_agreement.json` records the effect on the

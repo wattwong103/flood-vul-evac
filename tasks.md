@@ -54,7 +54,7 @@ holder before work assigned to that role starts.
 | P0 | BKK-036C — hydraulic model and held-out validation | BLOCKED | Flood-model owner | BKK-036A, BKK-036B |
 | P0 | BKK-037 — verified evacuation destinations and capacities | EXTERNAL | Data steward + operators | BKK-035 |
 | P0 | BKK-038 — Bangkok mobility calibration and joint sensitivity | DECISION | Mobility owner | BKK-034 |
-| P1 | BKK-039a — BMA storeys as height evidence on OSM footprints | IN PROGRESS | Implementer (PR open), then North (which runs name the source) | — |
+| P1 | BKK-039a — BMA storeys as height evidence on OSM footprints | IN PROGRESS | Implementer (PR open), then North (review and merge) | — |
 | P1 | BKK-039b — BMA footprints as the footprint source | DECISION | North + exposure owner | BKK-039a |
 | P1 | BKK-039c — Open Buildings 2.5D height against the BMA reference | READY | Implementer | BKK-039a |
 | P1 | BKK-040 — admitted citywide run | BLOCKED | Scientific owner + implementer | BKK-034, BKK-035, BKK-036A/B/C, BKK-037, BKK-038, BKK-039a/c, BKK-041 |
@@ -196,12 +196,15 @@ alone.
   point (North, 24 December 2026, on measurement of five rules).
 - A run uses the source only when its configuration names it; the registry pins
   the source files by hash (polygons, their index and projection
-  files, and the table). No tracked configuration names it yet, so existing
-  runs and released bundles are unchanged. **North decides which runs name it.**
+  files, and the table). The city configuration names it (North, 24 December
+  2026); the four pilot areas and the legacy pilot do not, so released bundles
+  are unchanged. A city run now needs the reference staged first.
 - Evidence: `data/curated/city/building_storeys_agreement.json`. Height
   evidence inside Bangkok rises from 8.1% to 72.5% of OSM footprints; BMA
   storeys are within one storey of OSM levels for 85.3% of 17,691 footprints
-  carrying both, and read lower on tall buildings.
+  carrying both, and read lower on tall buildings. A verification city run
+  with the source on published and passed validation (8 of 8 checks); it is
+  not an admitted city result.
 
 #### BKK-039b — BMA footprints as the footprint source
 

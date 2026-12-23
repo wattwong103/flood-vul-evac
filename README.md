@@ -141,8 +141,11 @@ python pipeline/run.py run
 # 3. Execute the dry baseline for comparison.
 python pipeline/run.py run --baseline
 
-# 4. City scale: stage the regional extract, then run the city baseline.
+# 4. City scale: stage the regional extract and the BMA building storeys, then
+#    run the city baseline. The BMA files are not publicly downloadable; the
+#    project holds them under a recorded permission (see docs/SOURCES.md).
 python pipeline/run.py ingest-city
+python pipeline/stage_bma_buildings.py --polygons <buildings.shp> --table <buildings.csv>
 python pipeline/run.py city
 python pipeline/city_report.py <city_run_id>
 
@@ -198,9 +201,14 @@ This distinction is the point of the project, so it is stated everywhere.
   declared priors**, not measurements.
 - **Pilot destinations are hypothetical; city candidates are unverified OSM
   records.** Neither is an operational shelter inventory.
-- **At city scale, height is unknown for 250,378 of 272,116 footprints (92.0%).**
-  The remaining 8.0% is tagged or derived from `building:levels` at an assumed
-  3.0 m per storey. These shares describe the city inventory, not the pilot.
+- **At city scale, height is unknown for 75,341 of 273,769 footprints (27.5%).**
+  Of the rest, 70.7% take their storey count from the BMA building survey,
+  1.6% from OSM `building:levels` and 0.2% from a tagged height. Storeys are
+  converted at an assumed 3.0 m per storey, so those heights are derived, not
+  measured, and the survey dates from about 2016–2017. Without the BMA source
+  91.9% are unknown. These shares come from a verification run of the city
+  inventory (24 December 2026), not an admitted city result, and do not
+  describe the pilot.
 
 ## Product principles
 
