@@ -115,19 +115,17 @@ def test_usable_gate_blocks_everything_else(source_id: str) -> None:
     assert source_id in str(error.value)
 
 
-def test_permitted_source_must_state_its_permission_basis() -> None:
-    payload = {
-        "registry_version": "test",
-        "country": "Thailand",
-        "sources": [
-            {
-                "source_id": "no-basis",
-                "resource_url": "",
-                "licence": "No written licence on file",
-                "status": "permitted",
-            }
-        ],
+@pytest.mark.parametrize("basis", ["absent", None, "   ", 7])
+def test_permitted_source_must_state_its_permission_basis(basis) -> None:
+    source = {
+        "source_id": "no-basis",
+        "resource_url": "",
+        "licence": "No written licence on file",
+        "status": "permitted",
     }
+    if basis != "absent":
+        source["permission_basis"] = basis
+    payload = {"registry_version": "test", "country": "Thailand", "sources": [source]}
     with pytest.raises(ValueError, match="permission_basis"):
         SourceRegistry(payload)
 

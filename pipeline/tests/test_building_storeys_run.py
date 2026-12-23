@@ -27,26 +27,38 @@ PILOT = "khlong-san-district"
 
 
 def _stage_reference(tmp_path: Path) -> tuple[Path, dict[str, str]]:
-    """Reference buildings under the fixture pilot's first two footprints only."""
-    footprints = gpd.GeoSeries(
-        [box(x, 13.7201, x + 0.0001, 13.7202) for x in (100.500, 100.501)], crs=4326
-    ).to_crs("EPSG:32647")
+    """Reference buildings under the fixture pilot's footprints.
+
+    One building under each of the first two footprints, and two buildings of
+    unknown storeys (recorded as 0) side by side under the third.
+    """
+    first, second, third = (
+        gpd.GeoSeries([box(x, 13.7201, x + 0.0001, 13.7202)], crs=4326).to_crs("EPSG:32647").iloc[0]
+        for x in (100.500, 100.501, 100.502)
+    )
+    x0, y0, x1, y1 = third.bounds
+    cut = x0 + 0.6 * (x1 - x0)
+    shapes = gpd.GeoSeries([first, second, box(x0, y0, cut, y1), box(cut, y0, x1, y1)], crs="EPSG:32647")
     source = tmp_path / "bma_source"
     source.mkdir()
-    gpd.GeoDataFrame(geometry=footprints).to_file(source / "polygons.shp")
+    gpd.GeoDataFrame(geometry=shapes).to_file(source / "polygons.shp")
     pd.DataFrame(
         {
-            "BL_NSTOREY": [2, 5],
-            "BL_USE": ["1100", "4120"],
-            "BL_MATL": ["1", "2"],
-            "BL_DISTRIC": ["made-up", "made-up"],
-            "Shape_Area": footprints.area.to_numpy(),
-            "xcoord": footprints.centroid.x.to_numpy(),
-            "ycoord": footprints.centroid.y.to_numpy(),
+            "BL_NSTOREY": [2, 5, 0, 0],
+            "BL_USE": ["1100", "4120", "9998", "9998"],
+            "BL_MATL": ["1", "2", "9", "9"],
+            "Shape_Area": shapes.area.to_numpy(),
+            "xcoord": shapes.centroid.x.to_numpy(),
+            "ycoord": shapes.centroid.y.to_numpy(),
         }
     ).to_csv(source / "table.csv", index=False, encoding="utf-8-sig")
     staged = tmp_path / "staged_bma"
-    pins = {"polygons": sha256_file(source / "polygons.shp"), "table": sha256_file(source / "table.csv")}
+    pins = {
+        "polygons": sha256_file(source / "polygons.shp"),
+        "polygons_shx": sha256_file(source / "polygons.shx"),
+        "polygons_prj": sha256_file(source / "polygons.prj"),
+        "table": sha256_file(source / "table.csv"),
+    }
     bma_buildings.stage(
         polygons_path=source / "polygons.shp", table_path=source / "table.csv",
         out_dir=staged, registry=_registry_pinning(pins),
@@ -95,7 +107,14 @@ def test_pilot_naming_the_storey_source_publishes_it(pilot_inputs, tmp_path, mon
     table = pd.read_parquet(run / "buildings.parquet").set_index("osm_id")
     assert table.loc["101", "bma_storeys"] == 2.0
     assert table.loc["102", "bma_storeys"] == 5.0
-    assert pd.isna(table.loc["103", "bma_storeys"])  # no reference building there
+    assert pd.isna(table.loc["103", "bma_storeys"])  # the buildings there have unknown storeys
+    # Run statistics never call the permitted source approved.
+    statuses = {source["source_id"]: source["status"] for source in read_json(run / "stats.json")["sources"]}
+    assert statuses == {
+        "geofabrik-thailand-osm-20261009": "approved",
+        "worldpop-global-2000-2020-tha-100m": "approved",
+        bma_buildings.SOURCE_ID: "permitted",
+    }
     # The fixture footprints carry a tagged height, which still outranks storeys.
     assert (table["height_source"] == "osm_height").all()
     warnings = " ".join(read_json(run / "run_state.json").get("warnings", []) + manifest.get("warnings", []))
@@ -107,7 +126,9 @@ def test_pilot_refuses_a_reference_staged_from_other_files(pilot_inputs, tmp_pat
     _name_the_source(tmp_path)
     monkeypatch.setattr(bma_buildings, "STAGED_PATH", staged)
     monkeypatch.setattr(
-        runner, "load_registry", lambda: _registry_pinning({"polygons": "a" * 64, "table": "b" * 64})
+        runner, "load_registry", lambda: _registry_pinning(
+            {"polygons": "a" * 64, "polygons_shx": "c" * 64, "polygons_prj": "d" * 64, "table": "b" * 64}
+        )
     )
 
     with pytest.raises(ValueError, match="different files"):
@@ -127,10 +148,14 @@ def test_city_run_takes_its_storey_reference_from_the_same_gate() -> None:
 
     from bkkflow import city_runner
 
+    # The gate itself (resolve_for_run, stats_source_entry) is tested by behaviour in
+    # test_bma_buildings. A whole city run needs the staged city inputs, so this
+    # only checks the city run goes through that gate and uses what it returns.
     source = inspect.getsource(city_runner.execute_city_run)
-    assert "bma_buildings.configured_source_id(config)" in source
-    assert "bma_buildings.reference_for_run(" in source
+    assert "bma_buildings.resolve_for_run(config, registry=load_registry())" in source
     assert "storey_reference=storey_reference" in source
+    assert "source_versions.append(storey_version)" in source
+    assert "bma_buildings.stats_source_entry(storey_version" in source
 
 
 def test_agreement_build_reports_coverage_with_and_without_the_reference(tmp_path):
@@ -163,4 +188,7 @@ def test_agreement_build_reports_coverage_with_and_without_the_reference(tmp_pat
     assert agreement["exact_share"] == 0.5
     assert agreement["mean_difference"] == pytest.approx(1.0)
     assert report["storey_source"]["source_id"] == bma_buildings.SOURCE_ID
+    # The third footprint sits over two buildings of unknown storeys: several, but not differing.
+    assert report["footprints_over_several_reference_buildings"] == 1
+    assert report["of_those_with_differing_storeys"] == 0
     assert report["footprint_source"]["source_id"] == "made-up-osm"

@@ -136,6 +136,9 @@ def test_rows_sharing_a_polygon_keep_storeys_only_when_they_agree() -> None:
     assert pd.isna(by_area.loc[50.0, "storeys"])  # 2 against 7: unknown, not a guess
     assert report["rows_sharing_a_polygon"] == 4
     assert report["polygons_with_conflicting_storeys"] == 1
+    # The storey counts describe the buildings written, so the conflict is not "usable".
+    assert report["storeys"]["usable"] == 2
+    assert report["storeys"]["conflicting"] == 1
 
 
 def test_join_sets_code_values_aside_as_unknown_storeys() -> None:
@@ -148,6 +151,52 @@ def test_join_sets_code_values_aside_as_unknown_storeys() -> None:
     assert pd.isna(square["storeys"])
     assert square["storeys_raw"] == 9998
     assert report["storeys"]["out_of_range"] == 1
+
+
+def test_near_match_goes_to_the_nearest_same_area_building_not_the_first() -> None:
+    """Identical neighbouring buildings: each row belongs to the one it sits beside."""
+    twin = Polygon([(x + 30, y) for x, y in L_SHAPE.exterior.coords])
+    polygons = gpd.GeoDataFrame(geometry=[L_SHAPE, twin], crs=CRS)
+    rows = []
+    for shape, storeys in ((twin, 5), (L_SHAPE, 2)):  # table order reversed from polygon order
+        rows.append({"BL_NSTOREY": storeys, "BL_USE": "1100", "BL_MATL": "1", "Shape_Area": 76.0,
+                     "xcoord": shape.centroid.x, "ycoord": shape.centroid.y})
+
+    joined, report = bma_buildings.join_polygons_to_table(polygons, pd.DataFrame(rows))
+
+    by_x = joined.assign(x=joined.geometry.bounds["minx"]).set_index("x")
+    assert by_x.loc[40.0, "storeys"] == 2.0
+    assert by_x.loc[70.0, "storeys"] == 5.0
+    assert report["polygons_with_conflicting_storeys"] == 0
+    assert report["rows_with_several_near_candidates"] == 2
+
+
+def test_a_row_without_a_usable_coordinate_is_counted_not_fatal() -> None:
+    table = _table()
+    table["xcoord"] = table["xcoord"].astype(object)
+    table.loc[table["Shape_Area"] == 50.0, "xcoord"] = "not a number"
+
+    joined, report = bma_buildings.join_polygons_to_table(_polygons(), table)
+
+    assert report["rows_without_coordinates"] == 1
+    assert 50.0 not in joined["footprint_m2"].tolist()
+    assert len(joined) == 2
+
+
+def test_a_code_column_never_carries_free_text() -> None:
+    """A row shifted by a stray comma can put a name or address in a code column."""
+    table = _table()
+    table.loc[table["Shape_Area"] == 100.0, "BL_USE"] = "12 Secret Road"
+    table.loc[table["Shape_Area"] == 50.0, "BL_MATL"] = "SecretName"
+
+    joined, report = bma_buildings.join_polygons_to_table(_polygons(), table)
+
+    by_area = joined.set_index("footprint_m2")
+    assert by_area.loc[100.0, "use_code"] is None
+    assert by_area.loc[50.0, "material_code"] is None
+    assert by_area.loc[76.0, "use_code"] == "4120"  # a real code is kept
+    assert report["invalid_codes"] == {"use_code": 1, "material_code": 1}
+    assert "Secret" not in joined.drop(columns="geometry").to_csv()
 
 
 # --------------------------------------------------------------------------
@@ -163,23 +212,29 @@ IDENTIFYING_FIELDS = (
 )
 
 
-def _registry(status: str = "permitted") -> SourceRegistry:
-    return SourceRegistry(
-        {
-            "registry_version": "test",
-            "country": "Thailand",
-            "sources": [
-                {
-                    "source_id": bma_buildings.SOURCE_ID,
-                    "agency": "Test agency",
-                    "licence": "No written licence on file",
-                    "attribution": "Test agency",
-                    "permission_basis": "Made-up fixture permission.",
-                    "status": status,
-                }
-            ],
-        }
-    )
+def _pins(polygons_path: Path, table_path: Path) -> dict[str, str]:
+    return {
+        "polygons": sha256_file(polygons_path),
+        "polygons_shx": sha256_file(polygons_path.with_suffix(".shx")),
+        "polygons_prj": sha256_file(polygons_path.with_suffix(".prj")),
+        "table": sha256_file(table_path),
+    }
+
+
+def _registry(status: str = "permitted", pins: dict[str, str] | None = None) -> SourceRegistry:
+    payload = _registry_payload(status)
+    if pins is not None:
+        payload["sources"][0]["input_sha256"] = pins
+    return SourceRegistry(payload)
+
+
+def _stage(tmp_path: Path, *, status: str = "permitted") -> tuple[Path, SourceRegistry, Path, Path]:
+    """Stage the made-up source with a registry that pins exactly those files."""
+    polygons_path, table_path = _write_source(tmp_path)
+    registry = _registry(status, _pins(polygons_path, table_path))
+    out_dir = tmp_path / "staged"
+    bma_buildings.stage(polygons_path=polygons_path, table_path=table_path, out_dir=out_dir, registry=registry)
+    return out_dir, registry, polygons_path, table_path
 
 
 def _write_source(folder: Path) -> tuple[Path, Path]:
@@ -197,7 +252,7 @@ def _write_source(folder: Path) -> tuple[Path, Path]:
 
 def test_the_column_list_holds_no_identifying_field() -> None:
     assert set(bma_buildings.TABLE_COLUMNS) == {
-        "BL_NSTOREY", "BL_USE", "BL_MATL", "BL_DISTRIC", "Shape_Area", "xcoord", "ycoord",
+        "BL_NSTOREY", "BL_USE", "BL_MATL", "Shape_Area", "xcoord", "ycoord",
     }
     assert not set(bma_buildings.TABLE_COLUMNS) & set(IDENTIFYING_FIELDS)
 
@@ -212,13 +267,69 @@ def test_read_table_never_loads_names_or_addresses(tmp_path: Path) -> None:
     assert table["BL_USE"].tolist() == ["4120", "1100", "9998", "1100"]  # codes stay text
 
 
-def test_stage_writes_the_reference_and_its_provenance(tmp_path: Path) -> None:
-    polygons_path, table_path = _write_source(tmp_path)
-    out_dir = tmp_path / "staged"
+def test_read_polygons_asks_the_reader_for_geometry_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Attributes beside the polygons (a .dbf) must never be materialised."""
+    polygons_path = tmp_path / "with_names.shp"
+    _polygons().assign(BL_NAME="SECRET-NAME").to_file(polygons_path)
+    asked: dict = {}
+    real = bma_buildings.pyogrio.read_dataframe
 
-    provenance = bma_buildings.stage(
-        polygons_path=polygons_path, table_path=table_path, out_dir=out_dir, registry=_registry()
-    )
+    def spy(path, **kwargs):
+        asked.update(kwargs)
+        return real(path, **kwargs)
+
+    monkeypatch.setattr(bma_buildings.pyogrio, "read_dataframe", spy)
+
+    polygons = bma_buildings.read_polygons(polygons_path)
+
+    assert asked["columns"] == []
+    assert list(polygons.columns) == ["geometry"]
+    assert len(polygons) == 4
+
+
+def test_stage_refuses_polygons_in_another_crs(tmp_path: Path) -> None:
+    """A swapped .prj would move every building; the source is EPSG:32647."""
+    polygons_path = tmp_path / "polygons.shp"
+    _polygons().set_crs("EPSG:3857", allow_override=True).to_file(polygons_path)
+    table_path = tmp_path / "table.csv"
+    _table().to_csv(table_path, index=False, encoding="utf-8-sig")
+
+    with pytest.raises(ValueError, match="EPSG:32647"):
+        bma_buildings.stage(
+            polygons_path=polygons_path, table_path=table_path, out_dir=tmp_path / "staged",
+            registry=_registry(pins=_pins(polygons_path, table_path)),
+        )
+
+
+def test_stage_refuses_a_registry_that_does_not_pin_every_input(tmp_path: Path) -> None:
+    polygons_path, table_path = _write_source(tmp_path)
+    partial = {"polygons": sha256_file(polygons_path)}
+
+    for pins in (None, partial):
+        with pytest.raises(ValueError, match="must pin"):
+            bma_buildings.stage(
+                polygons_path=polygons_path, table_path=table_path, out_dir=tmp_path / "staged",
+                registry=_registry(pins=pins),
+            )
+    assert not (tmp_path / "staged" / "buildings.parquet").exists()
+
+
+def test_stage_refuses_a_changed_projection_file(tmp_path: Path) -> None:
+    polygons_path, table_path = _write_source(tmp_path)
+    pins = _pins(polygons_path, table_path)
+    with open(polygons_path.with_suffix(".prj"), "a", encoding="utf-8") as handle:
+        handle.write(" ")
+
+    with pytest.raises(ValueError, match="different files"):
+        bma_buildings.stage(
+            polygons_path=polygons_path, table_path=table_path, out_dir=tmp_path / "staged",
+            registry=_registry(pins=pins),
+        )
+
+
+def test_stage_writes_the_reference_and_its_provenance(tmp_path: Path) -> None:
+    out_dir, registry, polygons_path, table_path = _stage(tmp_path)
+    provenance = read_json(out_dir / "provenance.json")
 
     staged = gpd.read_parquet(out_dir / "buildings.parquet")
     assert len(staged) == 3
@@ -233,7 +344,10 @@ def test_stage_writes_the_reference_and_its_provenance(tmp_path: Path) -> None:
     assert "No written licence on file" in saved["licence_snapshot"]
     assert saved["permission_basis"] == "Made-up fixture permission."
     assert saved["inputs"]["polygons"]["sha256"] == sha256_file(polygons_path)
+    assert saved["inputs"]["polygons_prj"]["sha256"] == sha256_file(polygons_path.with_suffix(".prj"))
+    assert saved["inputs"]["polygons_shx"]["sha256"] == sha256_file(polygons_path.with_suffix(".shx"))
     assert saved["inputs"]["table"]["sha256"] == sha256_file(table_path)
+    assert "district" not in staged.columns
     assert saved["inputs"]["table"]["file"] == "table.csv"  # a name, never a machine path
     assert saved["output"]["sha256"] == sha256_file(out_dir / "buildings.parquet")
     assert saved["output"]["rows"] == 3
@@ -249,16 +363,15 @@ def test_stage_refuses_a_source_the_registry_does_not_allow(tmp_path: Path, stat
 
     with pytest.raises(LicenceGateError):
         bma_buildings.stage(
-            polygons_path=polygons_path, table_path=table_path, out_dir=out_dir, registry=_registry(status)
+            polygons_path=polygons_path, table_path=table_path, out_dir=out_dir,
+            registry=_registry(status, _pins(polygons_path, table_path)),
         )
 
     assert not (out_dir / "buildings.parquet").exists()
 
 
 def test_load_staged_returns_the_reference_with_its_provenance(tmp_path: Path) -> None:
-    polygons_path, table_path = _write_source(tmp_path)
-    out_dir = tmp_path / "staged"
-    bma_buildings.stage(polygons_path=polygons_path, table_path=table_path, out_dir=out_dir, registry=_registry())
+    out_dir, _, _, _ = _stage(tmp_path)
 
     reference, provenance = bma_buildings.load_staged(out_dir)
 
@@ -269,9 +382,7 @@ def test_load_staged_returns_the_reference_with_its_provenance(tmp_path: Path) -
 
 
 def test_load_staged_rejects_a_file_changed_after_staging(tmp_path: Path) -> None:
-    polygons_path, table_path = _write_source(tmp_path)
-    out_dir = tmp_path / "staged"
-    bma_buildings.stage(polygons_path=polygons_path, table_path=table_path, out_dir=out_dir, registry=_registry())
+    out_dir, _, _, _ = _stage(tmp_path)
     with open(out_dir / "buildings.parquet", "ab") as handle:
         handle.write(b"tampered")
 
@@ -292,7 +403,8 @@ def test_command_line_stages_the_files_the_registry_allows(
 
     polygons_path, table_path = _write_source(tmp_path)
     out_dir = tmp_path / "staged"
-    monkeypatch.setattr(bma_buildings, "load_registry", _registry)  # a registry for the made-up files
+    pinned = _registry(pins=_pins(polygons_path, table_path))  # a registry for the made-up files
+    monkeypatch.setattr(bma_buildings, "load_registry", lambda: pinned)
 
     code = stage_bma_buildings.main(
         ["--polygons", str(polygons_path), "--table", str(table_path), "--out-dir", str(out_dir)]
@@ -337,16 +449,9 @@ def test_command_line_reports_a_missing_file_without_a_traceback(tmp_path: Path,
 
 
 def _staged(tmp_path: Path) -> tuple[Path, SourceRegistry]:
-    """Stage the made-up source and return a registry that pins its two files."""
-    polygons_path, table_path = _write_source(tmp_path)
-    out_dir = tmp_path / "staged"
-    bma_buildings.stage(polygons_path=polygons_path, table_path=table_path, out_dir=out_dir, registry=_registry())
-    pinned = _registry_payload("permitted")
-    pinned["sources"][0]["input_sha256"] = {
-        "polygons": sha256_file(polygons_path),
-        "table": sha256_file(table_path),
-    }
-    return out_dir, SourceRegistry(pinned)
+    """Stage the made-up source and return the registry that pins its files."""
+    out_dir, registry, _, _ = _stage(tmp_path)
+    return out_dir, registry
 
 
 def _registry_payload(status: str) -> dict:
@@ -391,22 +496,22 @@ def test_reference_for_run_returns_storeys_and_a_manifest_entry(tmp_path: Path) 
 
 def test_reference_for_run_refuses_a_reference_staged_from_other_files(tmp_path: Path) -> None:
     staged_dir, _ = _staged(tmp_path)
-    other = _registry_payload("permitted")
-    other["sources"][0]["input_sha256"] = {"polygons": "a" * 64, "table": "b" * 64}
+    other = {"polygons": "a" * 64, "polygons_shx": "c" * 64, "polygons_prj": "d" * 64, "table": "b" * 64}
 
     with pytest.raises(ValueError, match="different files"):
         bma_buildings.reference_for_run(
-            bma_buildings.SOURCE_ID, registry=SourceRegistry(other), staged_dir=staged_dir
+            bma_buildings.SOURCE_ID, registry=_registry(pins=other), staged_dir=staged_dir
         )
 
 
 def test_reference_for_run_needs_the_registry_to_pin_the_input_files(tmp_path: Path) -> None:
     staged_dir, _ = _staged(tmp_path)
 
-    with pytest.raises(ValueError, match="input_sha256"):
-        bma_buildings.reference_for_run(
-            bma_buildings.SOURCE_ID, registry=_registry(), staged_dir=staged_dir
-        )
+    for pins in (None, {"polygons": "a" * 64, "table": "b" * 64}):
+        with pytest.raises(ValueError, match="must pin"):
+            bma_buildings.reference_for_run(
+                bma_buildings.SOURCE_ID, registry=_registry(pins=pins), staged_dir=staged_dir
+            )
 
 
 def test_reference_for_run_refuses_an_unknown_or_disallowed_source(tmp_path: Path) -> None:
@@ -420,10 +525,33 @@ def test_reference_for_run_refuses_an_unknown_or_disallowed_source(tmp_path: Pat
         )
 
 
+def test_resolve_for_run_gives_nothing_unless_the_configuration_names_the_source(tmp_path: Path) -> None:
+    staged_dir, registry = _staged(tmp_path)
+
+    assert bma_buildings.resolve_for_run({"aoi": {}}, registry=registry, staged_dir=staged_dir) == (None, None)
+
+    reference, version = bma_buildings.resolve_for_run(
+        {"building_storeys": {"source_id": bma_buildings.SOURCE_ID}}, registry=registry, staged_dir=staged_dir
+    )
+    assert len(reference) == 3
+    assert version["source_id"] == bma_buildings.SOURCE_ID
+
+
+def test_run_statistics_name_the_source_as_permitted_never_approved(tmp_path: Path) -> None:
+    staged_dir, registry = _staged(tmp_path)
+    _, version = bma_buildings.reference_for_run(bma_buildings.SOURCE_ID, registry=registry, staged_dir=staged_dir)
+
+    assert bma_buildings.stats_source_entry(version, registry=registry) == {
+        "source_id": bma_buildings.SOURCE_ID,
+        "licence": "No written licence on file",
+        "status": "permitted",
+    }
+
+
 def test_the_project_registry_pins_the_two_bma_input_files() -> None:
     from bkkflow.sources.registry import load_registry
 
     pins = load_registry().get(bma_buildings.SOURCE_ID).raw["input_sha256"]
 
-    assert set(pins) == {"polygons", "table"}
+    assert set(pins) == {"polygons", "polygons_shx", "polygons_prj", "table"}
     assert all(len(value) == 64 for value in pins.values())

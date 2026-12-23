@@ -49,19 +49,26 @@ def _osm() -> gpd.GeoDataFrame:
 
 
 def _reference() -> gpd.GeoDataFrame:
-    """Reference buildings under footprints 1, 2, 3 and 5; nothing under 4."""
+    """Reference buildings under footprints 1, 2, 3 and 5; nothing under 4.
+
+    Footprint 3 (20 m wide, interior point at its centre) sits over three
+    reference buildings. The one under the interior point is the smallest and
+    is neither the tallest nor the lowest, so only the interior-point rule
+    gives 4: largest-overlap and tallest would give 9, a mean about 4.6.
+    """
     third = _footprint(2)
     x0, y0, x1, y1 = third.bounds
     return gpd.GeoDataFrame(
         {
-            "storeys": [5.0, 2.0, 4.0, 1.0, np.nan],
-            "use_code": ["4120", "1100", "1100", "2280", "9998"],
-            "material_code": ["1", "2", "1", "3", "9"],
+            "storeys": [5.0, 2.0, 9.0, 4.0, 1.0, np.nan],
+            "use_code": ["4120", "1100", "4300", "1100", "2280", "9998"],
+            "material_code": ["1", "2", "2", "1", "3", "9"],
             "geometry": [
                 _footprint(0),  # under the tagged-height footprint
                 _footprint(1),  # under the footprint that also has OSM levels
-                box(x0, y0, x0 + 14.0, y1),  # left 70% of footprint 3: holds its interior point
-                box(x0 + 14.0, y0, x1, y1),  # right 30% of footprint 3: a second, lower building
+                box(x0, y0, x0 + 8.0, y1),  # left 40% of footprint 3: the largest and tallest
+                box(x0 + 8.0, y0, x0 + 12.0, y1),  # middle 20%: holds the interior point
+                box(x0 + 12.0, y0, x1, y1),  # right 40%: the lowest
                 _footprint(4),  # under footprint 5, but its storey count is unknown
             ],
         },
@@ -114,11 +121,59 @@ def test_footprint_over_several_reference_buildings_takes_the_one_under_its_inte
     assert table.loc["3", "bma_use_code"] == "1100"
     assert table.loc["3", "bma_material_code"] == "1"
     # The spread is recorded so a mixed block is visible, not averaged away.
-    assert table.loc["3", "bma_buildings_inside"] == 2
+    assert table.loc["3", "bma_buildings_inside"] == 3
     assert table.loc["3", "bma_storeys_min"] == 1.0
-    assert table.loc["3", "bma_storeys_max"] == 4.0
+    assert table.loc["3", "bma_storeys_max"] == 9.0
     assert table.loc["2", "bma_buildings_inside"] == 1
     assert table.loc["4", "bma_buildings_inside"] == 0
+
+
+def test_interior_point_on_a_shared_wall_takes_the_building_covering_more_of_the_footprint() -> None:
+    """Two reference buildings meet exactly under the interior point."""
+    third = _footprint(2)
+    x0, y0, x1, y1 = third.bounds
+    middle = (x0 + x1) / 2
+    reference = gpd.GeoDataFrame(
+        {
+            "storeys": [3.0, 6.0],
+            "use_code": ["1100", "4120"],
+            "material_code": ["1", "2"],
+            "geometry": [
+                box(x0 + 4.0, y0, middle, y1),  # first in order, covers 30% of the footprint
+                box(middle, y0, x1, y1),  # covers 50% of the footprint
+            ],
+        },
+        crs=CRS,
+    )
+
+    table = _table(reference)
+
+    assert table.loc["3", "bma_storeys"] == 6.0
+    assert table.loc["3", "bma_use_code"] == "4120"
+
+
+def test_equal_cover_on_a_shared_wall_falls_back_to_reference_order() -> None:
+    third = _footprint(2)
+    x0, y0, x1, y1 = third.bounds
+    middle = (x0 + x1) / 2
+    reference = gpd.GeoDataFrame(
+        {"storeys": [3.0, 6.0], "use_code": ["1100", "4120"], "material_code": ["1", "2"],
+         "geometry": [box(x0, y0, middle, y1), box(middle, y0, x1, y1)]},
+        crs=CRS,
+    )
+
+    assert _table(reference).loc["3", "bma_storeys"] == 3.0
+
+
+def test_osm_levels_stay_numeric_when_no_footprint_has_any() -> None:
+    osm = _osm()
+    osm["building:levels"] = None
+
+    table = buildings.build_building_table(
+        osm, aoi_frame=AOI, analysis_crs=CRS, building_version="v", storey_reference=_reference()
+    )
+
+    assert table["osm_levels"].dtype == "float64"
 
 
 def test_reference_in_another_crs_gives_the_same_storeys() -> None:
@@ -172,7 +227,7 @@ def test_height_coverage_counts_reference_storeys_only_when_a_reference_was_give
     with_reference = buildings.height_coverage(_table(_reference()).reset_index())
     without = buildings.height_coverage(_table(None).reset_index())
 
-    assert with_reference["derived_from_bma_storeys"] == 2
+    assert with_reference["derived_from_bma_storeys"] == 2  # footprints 2 and 3
     assert with_reference["tagged_height"] == 1
     assert with_reference["derived_from_levels"] == 1
     assert with_reference["unknown_height"] == 1
@@ -221,6 +276,18 @@ def test_storey_agreement_is_reported_by_osm_level_band() -> None:
     }
     assert bands["8-22"]["mean_difference"] == pytest.approx(-3.0)
     assert bands["23+"]["within_one_share"] == 0.0
+
+
+def test_storey_agreement_bands_account_for_every_compared_footprint() -> None:
+    """OSM levels can be 0 or a half level; none may drop out of the bands."""
+    table = pd.DataFrame({"bma_storeys": [2.0, 3.0, 1.0, 4.0], "osm_levels": [2.5, 4.5, 0.0, 7.9]})
+
+    report = buildings.storey_agreement(table)
+
+    bands = {band["osm_levels"]: band["compared"] for band in report["bands"]}
+    assert report["compared"] == 4
+    assert sum(bands.values()) == 4
+    assert bands == {"under 1": 1, "2": 1, "4": 1, "5-7": 1}
 
 
 def test_storey_agreement_without_a_reference_compares_nothing() -> None:
