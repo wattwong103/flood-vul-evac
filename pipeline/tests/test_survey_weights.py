@@ -116,3 +116,90 @@ def test_margins_must_be_complete_and_positive() -> None:
     negative = _margins().assign(population=-1)
     with pytest.raises(ValueError, match="negative"):
         sw.post_stratify(_people(), negative)
+
+
+# --------------------------------------------------------------------------
+# margins without a sex split, and margins built from the WorldPop age rasters
+# --------------------------------------------------------------------------
+
+
+def test_margins_for_both_sexes_together_weight_by_province_and_age_only() -> None:
+    """The staged WorldPop rasters give age bands for both sexes together."""
+    people = _people().assign(sex=["male", "female"] * 4 + ["male", "male", None])
+    margins = _margins().groupby(["province_code", "age_band"], as_index=False)["population"].sum().assign(sex="all")
+
+    weights, report = sw.post_stratify(people, margins, minimum_cell=2)
+
+    # 5-14 joins 15-24: three people for 200 + 400. 45-59 joins 60+: three for 300 + 300.
+    # 25-44 holds 500 people and three respondents: persons 3 and 4, and person 102,
+    # whose sex was not recorded but is not needed here.
+    assert weights.loc[[0, 1, 2]].tolist() == pytest.approx([200.0] * 3)
+    assert weights.loc[[3, 4, 102]].tolist() == pytest.approx([500 / 3] * 3)
+    assert weights.loc[[5, 6, 7]].tolist() == pytest.approx([200.0] * 3)
+    assert report["stratified_by_sex"] is False
+    assert report["persons_outside_frame"]["sex_missing"] == 0
+    assert report["uncovered_cells"] == []
+
+
+def test_margins_with_a_sex_split_say_so() -> None:
+    _, report = sw.post_stratify(_people(), _margins(), minimum_cell=2)
+
+    assert report["stratified_by_sex"] is True
+
+
+def test_worldpop_five_year_bands_fold_into_the_weighting_bands() -> None:
+    totals = pd.DataFrame(
+        {
+            "province_code": [10] * 6,
+            "band_code": ["00", "01", "05", "10", "15", "60"],
+            "population": [9.0, 30.0, 40.0, 60.0, 70.0, 80.0],
+        }
+    )
+
+    margins = sw.margins_from_age_band_totals(totals)
+
+    by_band = margins.set_index("age_band")["population"]
+    assert by_band["5-14"] == pytest.approx(100.0)  # 5-9 and 10-14
+    assert by_band["15-24"] == pytest.approx(70.0)
+    assert by_band["60+"] == pytest.approx(80.0)
+    assert by_band.sum() == pytest.approx(250.0)  # the under-fives are outside the frame
+    assert margins["sex"].unique().tolist() == ["all"]
+    assert margins["province_code"].unique().tolist() == [10]
+
+
+def test_province_totals_are_summed_from_the_age_rasters(tmp_path: Path) -> None:
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from bkkflow.sources import population_age
+    from test_pilot_publication import _write_synthetic_age_rasters
+
+    # The stand-in rasters are 8 x 8 cells of 0.0008333 degrees from (100.4990, 13.7220).
+    # Band "30" holds 100 + 5 x column; band "05" holds 40 + 2 x row; most others are zero.
+    raster_dir = _write_synthetic_age_rasters(tmp_path / "agesex")
+    cell = 0.0008333
+    west_half = box(100.4990, 13.7220 - 8 * cell, 100.4990 + 4 * cell, 13.7220)
+    everything = box(100.4990, 13.7220 - 8 * cell, 100.4990 + 8 * cell, 13.7220)
+    provinces = gpd.GeoDataFrame({"province_code": [10, 11]}, geometry=[west_half, everything], crs="EPSG:4326")
+
+    totals = population_age.province_band_totals(raster_dir, provinces)
+
+    lookup = totals.set_index(["province_code", "band_code"])["population"]
+    # columns 0..3, eight rows each: 8 x (100 + 105 + 110 + 115)
+    assert lookup[(10, "30")] == pytest.approx(8 * (100 + 105 + 110 + 115))
+    # all 64 cells: 8 x sum(100 + 5c for c in 0..7)
+    assert lookup[(11, "30")] == pytest.approx(8 * sum(100 + 5 * c for c in range(8)))
+    # rows 0..7, eight columns each: 8 x sum(40 + 2r)
+    assert lookup[(11, "05")] == pytest.approx(8 * sum(40 + 2 * r for r in range(8)))
+    assert lookup[(11, "20")] == pytest.approx(0.0)
+    assert len(totals) == 2 * len(population_age.BAND_CODES)
+
+
+def test_province_codes_are_read_from_the_iso_tag() -> None:
+    from bkkflow.sources import population_age
+
+    assert population_age.province_code_from_tags('"ISO3166-2"=>"TH-10","name:en"=>"Bangkok"') == 10
+    assert population_age.province_code_from_tags('"name:en"=>"Somewhere"') is None
+    assert population_age.province_code_from_tags(None) is None
+    assert population_age.province_code_from_tags('"ISO3166-2"=>"LA-VT"') is None
