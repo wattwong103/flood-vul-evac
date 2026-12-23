@@ -110,6 +110,25 @@ def test_shapes_become_one_line_each_with_the_mode_that_runs_on_them(tmp_path: P
     assert by_id.loc["SH1", "route_ids"] == "R1"
 
 
+def test_a_shape_that_repeats_its_loop_many_times_is_cut_to_one_lap(tmp_path: Path) -> None:
+    """Found in the real feed: a circular bus route whose shape goes round its loop about 200 times."""
+    corners = [(13.7000, 100.5000), (13.7000, 100.5100), (13.7100, 100.5100), (13.7100, 100.5000)]
+    rows = [f"LOOP,{lat},{lon},{lap * 4 + i + 1}" for lap in range(5) for i, (lat, lon) in enumerate(corners)]
+    tables = dict(TABLES)
+    tables["shapes.txt"] = TABLES["shapes.txt"] + "\n".join(rows) + "\n"
+    tables["trips.txt"] = TABLES["trips.txt"] + "R1,wk,T9,LOOP\n"
+    feed = transit_gtfs.read_feed(_write_feed(tmp_path / "feed.zip", tables))
+
+    shapes, report = transit_gtfs.build_shapes(feed)
+
+    loop = shapes.set_index("shape_id").loc["LOOP"].geometry
+    # one lap: the four corners in order, closed back to the start
+    assert [(round(y, 4), round(x, 4)) for x, y in loop.coords] == [*corners, corners[0]]
+    assert report["shapes_cut_to_one_lap"] == 1
+    # An ordinary out-and-back shape visits each point at most twice and is left alone.
+    assert len(shapes.set_index("shape_id").loc["SH1"].geometry.coords) == 3
+
+
 def test_only_the_named_tables_at_the_top_of_the_zip_are_opened(tmp_path: Path) -> None:
     tables = dict(TABLES)
     tables["nested/stops.txt"] = "stop_id,stop_name,stop_lat,stop_lon\nX,Wrong,0,0\n"
