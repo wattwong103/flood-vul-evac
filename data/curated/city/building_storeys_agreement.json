@@ -1,0 +1,108 @@
+{
+  "built_at": "2026-12-23T16:27:49+00:00",
+  "aoi_id": "bangkok-bma",
+  "analysis_crs": "EPSG:32647",
+  "footprint_source": {
+    "source_id": "geofabrik-thailand-osm-20261009",
+    "content_sha256": "013730abb5ccf132631ff964947671efd09e642880518ec5d15d9366ec877d00"
+  },
+  "storey_source": {
+    "source_id": "bma-building-footprints-storeys",
+    "retrieved_at": "2026-12-23T16:01:14+00:00",
+    "content_sha256": "c6b6bd4f5a52b32c10b52e59a8dd331ba7ddaadf15386e62bbfb48ac60f61724",
+    "licence_snapshot": "No written licence on file",
+    "request_parameters": {
+      "role": "building_storeys",
+      "input_sha256": {
+        "polygons": "59711767be7359ced85e664f6f12b639a6993ff0ceed91b616e26db5431d2c64",
+        "table": "e51da7a1266bdf6a22b7b0e524271fd6ffadbd36f1295b9b50cd6c52862ab761"
+      },
+      "attribution": "Bangkok Metropolitan Administration",
+      "permission_basis": "Provided by the Bangkok Metropolitan Administration to Chulalongkorn University for research. Use in this project, including building-level values in public outputs, confirmed by North on 2026-12-23.",
+      "storey_range": [
+        1,
+        100
+      ]
+    }
+  },
+  "matching_rule": "reference building under the footprint's interior point",
+  "height_coverage_without_reference": {
+    "buildings": 273769,
+    "tagged_height": 577,
+    "derived_from_levels": 21649,
+    "unknown_height": 251543,
+    "coverage_share": 0.0812,
+    "metres_per_level": 3.0,
+    "metres_per_level_source": "Scenario assumption: 3.0 m per storey. Not a Bangkok building-code survey. Sensitivity to 2.8-3.5 m should be reported before any capacity claim."
+  },
+  "height_coverage_with_reference": {
+    "buildings": 273769,
+    "tagged_height": 577,
+    "derived_from_levels": 4308,
+    "unknown_height": 75339,
+    "coverage_share": 0.7248,
+    "metres_per_level": 3.0,
+    "metres_per_level_source": "Scenario assumption: 3.0 m per storey. Not a Bangkok building-code survey. Sensitivity to 2.8-3.5 m should be reported before any capacity claim.",
+    "derived_from_bma_storeys": 193545
+  },
+  "footprints_over_several_reference_buildings": 43472,
+  "of_those_with_differing_storeys": 11192,
+  "agreement_with_osm_levels": {
+    "compared": 17691,
+    "exact_share": 0.5562,
+    "within_one_share": 0.8534,
+    "mean_difference": -0.6453,
+    "bands": [
+      {
+        "osm_levels": "1",
+        "compared": 335,
+        "exact_share": 0.6119,
+        "within_one_share": 0.8866,
+        "mean_difference": 0.7493
+      },
+      {
+        "osm_levels": "2",
+        "compared": 5282,
+        "exact_share": 0.8608,
+        "within_one_share": 0.9801,
+        "mean_difference": 0.0691
+      },
+      {
+        "osm_levels": "3",
+        "compared": 4341,
+        "exact_share": 0.683,
+        "within_one_share": 0.9694,
+        "mean_difference": -0.1073
+      },
+      {
+        "osm_levels": "4",
+        "compared": 3217,
+        "exact_share": 0.3792,
+        "within_one_share": 0.8869,
+        "mean_difference": -0.5278
+      },
+      {
+        "osm_levels": "5-7",
+        "compared": 3410,
+        "exact_share": 0.2015,
+        "within_one_share": 0.6243,
+        "mean_difference": -1.2405
+      },
+      {
+        "osm_levels": "8-22",
+        "compared": 817,
+        "exact_share": 0.2154,
+        "within_one_share": 0.4333,
+        "mean_difference": -2.0171
+      },
+      {
+        "osm_levels": "23+",
+        "compared": 281,
+        "exact_share": 0.1423,
+        "within_one_share": 0.2598,
+        "mean_difference": -14.2028
+      }
+    ]
+  },
+  "reading": "Difference is BMA storeys minus OSM levels. OSM levels are volunteered, so this is consistency between two sources, not the accuracy of either."
+}
