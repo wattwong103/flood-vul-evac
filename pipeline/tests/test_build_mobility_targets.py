@@ -91,7 +91,8 @@ def test_provenance_masks_every_count_under_the_floor(tmp_path: Path) -> None:
     assert provenance["weighting"]["btds_2021"]["effective_sample_size"] == "under 20"  # it tracks the count
     assert provenance["readers"]["btds_2021"]["persons"] == "under 20"
     # Only counts of people are masked. A share or a population is not a count of respondents.
-    assert provenance["weighting"]["btds_2021"]["coverage_share"] == pytest.approx(1.0)
+    # four people in four of the twenty population cells of 1,000
+    assert provenance["weighting"]["btds_2021"]["coverage_share"] == pytest.approx(0.2)
     assert provenance["weighting"]["btds_2021"]["population_total"] == pytest.approx(20000.0)
     assert provenance["readers"]["btds_2021"]["unmapped_mode_codes"] == 0  # a zero identifies nobody
 
