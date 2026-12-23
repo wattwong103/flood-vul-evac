@@ -148,3 +148,164 @@ def test_join_sets_code_values_aside_as_unknown_storeys() -> None:
     assert pd.isna(square["storeys"])
     assert square["storeys_raw"] == 9998
     assert report["storeys"]["out_of_range"] == 1
+
+
+# --------------------------------------------------------------------------
+# staging: only the allowed columns, behind the usable gate, with provenance
+# --------------------------------------------------------------------------
+
+from bkkflow.sources.registry import LicenceGateError, SourceRegistry  # noqa: E402
+from bkkflow.util import read_json, sha256_file  # noqa: E402
+
+IDENTIFYING_FIELDS = (
+    "BL_NAME", "BL_SUBNAME", "BL_HOUSENU", "BL_VILLNUM", "BL_VILLAGE",
+    "BL_ROAD", "BL_SOI", "BL_POSTCOD", "BL_ADDRESS",
+)
+
+
+def _registry(status: str = "permitted") -> SourceRegistry:
+    return SourceRegistry(
+        {
+            "registry_version": "test",
+            "country": "Thailand",
+            "sources": [
+                {
+                    "source_id": bma_buildings.SOURCE_ID,
+                    "agency": "Test agency",
+                    "licence": "No written licence on file",
+                    "attribution": "Test agency",
+                    "permission_basis": "Made-up fixture permission.",
+                    "status": status,
+                }
+            ],
+        }
+    )
+
+
+def _write_source(folder: Path) -> tuple[Path, Path]:
+    """A made-up source: attribute-free polygons and a table with extra fields."""
+    polygons_path = folder / "polygons.shp"
+    _polygons().to_file(polygons_path)
+    table = _table()
+    table.insert(0, "OBJECTID", [7, 7, 8, 9])  # repeats, as in the source
+    for field in IDENTIFYING_FIELDS:
+        table[field] = "SECRET-" + field
+    table_path = folder / "table.csv"
+    table.to_csv(table_path, index=False, encoding="utf-8-sig")
+    return polygons_path, table_path
+
+
+def test_the_column_list_holds_no_identifying_field() -> None:
+    assert set(bma_buildings.TABLE_COLUMNS) == {
+        "BL_NSTOREY", "BL_USE", "BL_MATL", "BL_DISTRIC", "Shape_Area", "xcoord", "ycoord",
+    }
+    assert not set(bma_buildings.TABLE_COLUMNS) & set(IDENTIFYING_FIELDS)
+
+
+def test_read_table_never_loads_names_or_addresses(tmp_path: Path) -> None:
+    _, table_path = _write_source(tmp_path)
+
+    table = bma_buildings.read_table(table_path)
+
+    assert list(table.columns) == list(bma_buildings.TABLE_COLUMNS)
+    assert "SECRET" not in table.to_csv()
+    assert table["BL_USE"].tolist() == ["4120", "1100", "9998", "1100"]  # codes stay text
+
+
+def test_stage_writes_the_reference_and_its_provenance(tmp_path: Path) -> None:
+    polygons_path, table_path = _write_source(tmp_path)
+    out_dir = tmp_path / "staged"
+
+    provenance = bma_buildings.stage(
+        polygons_path=polygons_path, table_path=table_path, out_dir=out_dir, registry=_registry()
+    )
+
+    staged = gpd.read_parquet(out_dir / "buildings.parquet")
+    assert len(staged) == 3
+    assert sorted(staged["storeys"].tolist()) == [1.0, 2.0, 4.0]
+    assert not [column for column in staged.columns if column.startswith("BL_")]
+    assert "SECRET" not in staged.drop(columns="geometry").to_csv()
+
+    saved = read_json(out_dir / "provenance.json")
+    assert saved == provenance
+    assert saved["source_id"] == bma_buildings.SOURCE_ID
+    assert saved["status"] == "permitted"
+    assert "No written licence on file" in saved["licence_snapshot"]
+    assert saved["permission_basis"] == "Made-up fixture permission."
+    assert saved["inputs"]["polygons"]["sha256"] == sha256_file(polygons_path)
+    assert saved["inputs"]["table"]["sha256"] == sha256_file(table_path)
+    assert saved["inputs"]["table"]["file"] == "table.csv"  # a name, never a machine path
+    assert saved["output"]["sha256"] == sha256_file(out_dir / "buildings.parquet")
+    assert saved["output"]["rows"] == 3
+    assert saved["join"]["polygons_without_row"] == 1
+    assert saved["columns_read"] == list(bma_buildings.TABLE_COLUMNS)
+    assert str(tmp_path) not in (out_dir / "provenance.json").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("status", ["verify", "rejected"])
+def test_stage_refuses_a_source_the_registry_does_not_allow(tmp_path: Path, status: str) -> None:
+    polygons_path, table_path = _write_source(tmp_path)
+    out_dir = tmp_path / "staged"
+
+    with pytest.raises(LicenceGateError):
+        bma_buildings.stage(
+            polygons_path=polygons_path, table_path=table_path, out_dir=out_dir, registry=_registry(status)
+        )
+
+    assert not (out_dir / "buildings.parquet").exists()
+
+
+def test_load_staged_returns_the_reference_with_its_provenance(tmp_path: Path) -> None:
+    polygons_path, table_path = _write_source(tmp_path)
+    out_dir = tmp_path / "staged"
+    bma_buildings.stage(polygons_path=polygons_path, table_path=table_path, out_dir=out_dir, registry=_registry())
+
+    reference, provenance = bma_buildings.load_staged(out_dir)
+
+    assert len(reference) == 3
+    assert reference.crs.to_epsg() == 32647
+    assert provenance["output"]["rows"] == 3
+    assert provenance["output"]["crs"] == CRS
+
+
+def test_load_staged_rejects_a_file_changed_after_staging(tmp_path: Path) -> None:
+    polygons_path, table_path = _write_source(tmp_path)
+    out_dir = tmp_path / "staged"
+    bma_buildings.stage(polygons_path=polygons_path, table_path=table_path, out_dir=out_dir, registry=_registry())
+    with open(out_dir / "buildings.parquet", "ab") as handle:
+        handle.write(b"tampered")
+
+    with pytest.raises(ValueError, match="changed since it was staged"):
+        bma_buildings.load_staged(out_dir)
+
+
+def test_load_staged_says_when_nothing_is_staged(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="stage_bma_buildings"):
+        bma_buildings.load_staged(tmp_path / "missing")
+
+
+def test_command_line_stages_with_the_project_registry(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import stage_bma_buildings
+
+    polygons_path, table_path = _write_source(tmp_path)
+    out_dir = tmp_path / "staged"
+
+    code = stage_bma_buildings.main(
+        ["--polygons", str(polygons_path), "--table", str(table_path), "--out-dir", str(out_dir)]
+    )
+
+    assert code == 0
+    assert '"rows": 3' in capsys.readouterr().out
+    assert (out_dir / "buildings.parquet").is_file()
+
+
+def test_command_line_reports_a_missing_file_without_a_traceback(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    import stage_bma_buildings
+
+    code = stage_bma_buildings.main(
+        ["--polygons", str(tmp_path / "none.shp"), "--table", str(tmp_path / "none.csv"), "--out-dir", str(tmp_path / "o")]
+    )
+
+    assert code == 1
+    assert "staging failed" in capsys.readouterr().err
