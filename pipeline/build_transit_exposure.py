@@ -91,7 +91,7 @@ def build(
     curated_dir = Path(curated_dir)
     source = (registry or load_registry()).require_usable([transit_gtfs.SOURCE_ID])[0]
     stops, shapes, staged = transit_gtfs.load_staged(staged_dir)
-    transit_gtfs._check_pin(source, staged["inputs"]["feed"])
+    transit_gtfs.check_pin(source, staged["inputs"]["feed"])
 
     area = gpd.read_parquet(curated_dir / "aoi" / f"{STUDY_AREA}.parquet").to_crs(ANALYSIS_CRS).geometry.union_all()
     segments = te.segment_shapes(shapes, analysis_crs=ANALYSIS_CRS)

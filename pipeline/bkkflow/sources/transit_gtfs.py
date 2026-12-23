@@ -48,12 +48,17 @@ OPTIONAL_TABLES = {
 #: No table of a city feed is near this size; a larger member is refused unread.
 MAX_TABLE_BYTES = 500_000_000
 
-#: A shape whose points outnumber its distinct positions by more than this is
-#: going round the same loop again and again. The Namtang feed has one such
-#: shape, a circular bus route drawn about two hundred times over; left as it
-#: is, it adds thousands of kilometres of route that does not exist. An
-#: ordinary out-and-back shape visits a position at most twice.
-REPEATED_LAP_RATIO = 3.0
+#: Only these ways of packing a member are read. Both expand in bounded steps,
+#: so the size check below holds; other methods can expand without limit.
+READABLE_COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+
+#: A shape whose points, once repeated records of one position are collapsed,
+#: still outnumber its distinct positions by more than this is not one run of
+#: a route. An out-and-back shape visits a position at most twice. The Namtang
+#: feed has one such shape: 64,179 points over 302 positions, jumping between
+#: them, about 7,000 km long for a 16 km bus route. No single line can be
+#: recovered from it without inventing one, so it is left out and named.
+BROKEN_SHAPE_RATIO = 3.0
 
 #: GTFS ``route_type`` -> mode group. The feed codes the BTS Skytrain as 0.
 MODES = {0: "light_rail", 1: "metro", 2: "rail", 3: "bus", 4: "ferry"}
@@ -64,17 +69,23 @@ def read_feed(path: str | Path) -> dict[str, pd.DataFrame]:
     """Read the needed tables of a GTFS zip into memory, as text columns."""
     feed: dict[str, pd.DataFrame] = {}
     with zipfile.ZipFile(path) as archive:
-        members = {info.filename: info for info in archive.infolist()}
+        infos = archive.infolist()
         for table, columns in {**REQUIRED_TABLES, **OPTIONAL_TABLES}.items():
-            info = members.get(f"{table}.txt")  # an exact top-level name, never a path
-            if info is None:
+            named = [info for info in infos if info.filename == f"{table}.txt"]  # an exact top-level name, never a path
+            if not named:
                 if table in REQUIRED_TABLES:
                     raise ValueError(f"the GTFS feed has no {table}.txt at its top level")
                 continue
+            if len(named) > 1:
+                raise ValueError(f"the GTFS feed holds {table}.txt more than once")
+            info = named[0]
+            if info.compress_type not in READABLE_COMPRESSION:
+                raise ValueError(f"{table}.txt is compressed by a method this reader does not open")
             if info.file_size > MAX_TABLE_BYTES:
                 raise ValueError(f"{table}.txt is larger than a transit feed table can be; refusing to read it")
             with archive.open(info) as handle:
-                frame = pd.read_csv(handle, dtype=str, encoding="utf-8-sig")
+                # Every value stays text. "NA" and "null" are legal identifiers; an empty field is "".
+                frame = pd.read_csv(handle, dtype=str, encoding="utf-8-sig", keep_default_na=False, na_filter=False)
             missing = [column for column in columns if column not in frame.columns]
             if missing and table in REQUIRED_TABLES:
                 raise ValueError(f"{table}.txt lacks: {', '.join(missing)}")
@@ -115,46 +126,39 @@ def build_stops(feed: dict[str, pd.DataFrame]) -> tuple[gpd.GeoDataFrame, dict[s
     return frame, {"stops_without_a_position": int((~placed).sum())}
 
 
-def _cut_repeated_laps(points: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-    """Cut a shape that repeats its loop down to one lap, closed back to its start.
+def _usable_shape_points(points: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    """Collapse repeated records of one position, and leave out shapes that are not one run of a route.
 
-    ``points`` is sorted by shape and sequence. Only a shape whose points
-    outnumber its distinct positions by more than ``REPEATED_LAP_RATIO`` is
-    touched; the first visit to each position is kept, in order.
+    ``points`` is sorted by shape and sequence. Returns the points to draw and
+    the ids of the shapes left out as broken (see ``BROKEN_SHAPE_RATIO``).
     """
-    position = points["lon"].round(7).astype(str) + "," + points["lat"].round(7).astype(str)
+    same_shape = points["shape_id"] == points["shape_id"].shift()
+    repeat = same_shape & (points["lon"] == points["lon"].shift()) & (points["lat"] == points["lat"].shift())
+    points = points[~repeat]
+    position = points["lon"].astype(str) + "," + points["lat"].astype(str)
     by_shape = position.groupby(points["shape_id"])
-    repeated = by_shape.size() / by_shape.nunique() > REPEATED_LAP_RATIO
-    looping = set(repeated[repeated].index)
-    if not looping:
-        return points, 0
-    in_loop = points["shape_id"].isin(looping)
-    first_visits = points[in_loop][~position[in_loop].groupby(points.loc[in_loop, "shape_id"]).transform(
-        lambda values: values.duplicated()
-    )]
-    closing = first_visits.groupby("shape_id").head(1).copy()
-    closing["sequence"] = first_visits.groupby("shape_id")["sequence"].max().reindex(closing["shape_id"]).to_numpy() + 1
-    trimmed = pd.concat([points[~in_loop], first_visits, closing], ignore_index=True)
-    return trimmed.sort_values(["shape_id", "sequence"], kind="stable"), len(looping)
+    ratio = by_shape.size() / by_shape.nunique()
+    broken = sorted(str(shape_id) for shape_id in ratio[ratio > BROKEN_SHAPE_RATIO].index)
+    return points[~points["shape_id"].isin(broken)], broken
 
 
-def build_shapes(feed: dict[str, pd.DataFrame]) -> tuple[gpd.GeoDataFrame, dict[str, int]]:
+def build_shapes(feed: dict[str, pd.DataFrame]) -> tuple[gpd.GeoDataFrame, dict[str, Any]]:
     """One line per shape, with the routes and mode that run on it. Shapes no trip uses are left out."""
     points = feed["shapes"].copy()
     points["sequence"] = pd.to_numeric(points["shape_pt_sequence"], errors="coerce")
     points["lon"] = pd.to_numeric(points["shape_pt_lon"], errors="coerce")
     points["lat"] = pd.to_numeric(points["shape_pt_lat"], errors="coerce")
     points = points.dropna(subset=["sequence", "lon", "lat"]).sort_values(["shape_id", "sequence"], kind="stable")
+    points, broken = _usable_shape_points(points)
     sizes = points.groupby("shape_id").size()
     too_short = int((sizes < 2).sum())
     points = points[points["shape_id"].isin(sizes[sizes >= 2].index)]
-    points, laps_cut = _cut_repeated_laps(points)
     shape_ids, starts = np.unique(points["shape_id"].to_numpy(), return_index=True)
     lines = shapely.linestrings(
         points[["lon", "lat"]].to_numpy(), indices=np.repeat(np.arange(len(shape_ids)), np.diff([*starts, len(points)]))
     )
     used = (
-        feed["trips"].dropna(subset=["shape_id"]).drop_duplicates(["shape_id", "route_id"])
+        feed["trips"][feed["trips"]["shape_id"] != ""].drop_duplicates(["shape_id", "route_id"])
         .merge(_routes_with_modes(feed)[["route_id", "agency_id", "mode"]], on="route_id")
         .groupby("shape_id")
         .agg(route_ids=("route_id", _joined), agencies=("agency_id", _joined), modes=("mode", _joined))
@@ -166,7 +170,11 @@ def build_shapes(feed: dict[str, pd.DataFrame]) -> tuple[gpd.GeoDataFrame, dict[
     report = {
         "shapes_with_fewer_than_two_points": too_short,
         "shapes_used_by_no_trip": int(len(shape_ids) - len(frame)),
-        "shapes_cut_to_one_lap": laps_cut,
+        "shapes_left_out_as_broken": len(broken),
+        "shape_ids_left_out_as_broken": broken,
+        # A trip that names no shape, or only a broken one, adds nothing to route length.
+        "trips_without_a_shape": int((feed["trips"]["shape_id"] == "").sum()),
+        "trips_on_a_broken_shape": int(feed["trips"]["shape_id"].isin(broken).sum()),
     }
     return frame[["shape_id", "route_ids", "agencies", "mode", "geometry"]].reset_index(drop=True), report
 
@@ -175,7 +183,8 @@ def _file_record(path: Path) -> dict[str, Any]:
     return {"file": path.name, "sha256": sha256_file(path), "bytes": path.stat().st_size}
 
 
-def _check_pin(source: Any, record: dict[str, Any]) -> None:
+def check_pin(source: Any, record: dict[str, Any]) -> None:
+    """Refuse a feed file other than the one the registry pins."""
     pins = source.raw.get("input_sha256") or {}
     if set(pins) != {"feed"}:
         raise ValueError(f"{source.source_id}: the registry must pin the feed in input_sha256")
@@ -190,7 +199,7 @@ def stage(
     source = (registry or load_registry()).require_usable([SOURCE_ID])[0]
     feed_path = Path(feed_path)
     record = _file_record(feed_path)
-    _check_pin(source, record)
+    check_pin(source, record)
 
     feed = read_feed(feed_path)
     stops, stop_report = build_stops(feed)
@@ -244,6 +253,8 @@ def load_staged(out_dir: str | Path | None = None) -> tuple[gpd.GeoDataFrame, gp
             f"no staged transit feed in {target.name}/; run pipeline/stage_transit_gtfs.py first"
         )
     provenance = read_json(provenance_path)
+    if provenance.get("source_id") != SOURCE_ID:
+        raise ValueError(f"the tables in {target.name}/ were staged from another source")
     for name, path in paths.items():
         if sha256_file(path) != (provenance.get("outputs", {}).get(name) or {}).get("sha256"):
             raise ValueError(f"the staged transit {name} file has changed since it was staged")
