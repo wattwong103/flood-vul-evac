@@ -5,6 +5,12 @@ data/derived/
 data/cache/
 /data/curated/pilots/
 
+# The mobility-targets table is private until the surveys' terms are confirmed.
+# The builder refuses to write inside a repository; this is a second line.
+mobility_targets.csv
+mobility_targets.json
+mobility_targets.provenance.json
+
 # Local run products and secrets.
 runs/
 .env

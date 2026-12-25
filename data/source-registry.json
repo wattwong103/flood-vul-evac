@@ -171,6 +171,36 @@
       "notes": "Registered-population controls are not a daytime activity population. Preserve source-year and sex-category definitions."
     },
     {
+      "source_id": "otp-hts-2017",
+      "agency": "Office of Transport and Traffic Policy and Planning (OTP)",
+      "dataset": "Household Travel Survey 2017 (2560), Bangkok and seven neighbouring provinces, respondent-level workbook",
+      "model_role": "Evidence for mobility targets: trip rate, purpose, departure time, stay duration, distance and mode, household vehicle access",
+      "resource_url": "",
+      "format": "Excel workbook; one row per trip leg with household and person fields on first rows",
+      "spatial_resolution": "Home province used; finer geography is not read",
+      "temporal_resolution": "The respondent's last working day, 2017",
+      "authentication": "Not publicly downloadable; workbook held by the project",
+      "licence": "No reuse terms on file",
+      "status": "verify",
+      "reviewed_at": "2026-12-24",
+      "notes": "Person-level survey data. Read only on the machine that holds it, through pipeline/build_mobility_targets.py, which requests no address, place-name or identifier column and writes its table outside git. No run reads it. Nothing derived from it is published until OTP's terms are confirmed (North, 2026-12-24). The published survey report gives 1.97 trips per person per day."
+    },
+    {
+      "source_id": "otp-btds-2021",
+      "agency": "Office of Transport and Traffic Policy and Planning (OTP)",
+      "dataset": "Bangkok Travel Demand Survey 2021 (2564), household travel survey, respondent-level workbook",
+      "model_role": "Evidence for mobility targets: household vehicle access, travel ability, purpose and mode structure, weekly trip frequency before and during COVID-19",
+      "resource_url": "",
+      "format": "Excel workbook; one row per trip, a second sheet for people who made no trip, and a codebook sheet",
+      "spatial_resolution": "Home province used; finer geography is not read",
+      "temporal_resolution": "November 2021 to April 2022, during the COVID-19 pandemic",
+      "authentication": "Not publicly downloadable; workbook held by the project",
+      "licence": "No reuse terms on file",
+      "status": "verify",
+      "reviewed_at": "2026-12-24",
+      "notes": "Person-level survey data, handled as otp-hts-2017. Only trips longer than 500 m were recorded, so it cannot inform short walking trips. Its trip rates and timing reflect pandemic-period travel. The two original workbooks are password-protected and are not opened; the cleaned workbook with the codebook sheet is read."
+    },
+    {
       "source_id": "bma-flood-risk-watch-2023",
       "agency": "Bangkok Metropolitan Administration, Department of Drainage and Sewerage",
       "dataset": "Flood-risk and watch locations",

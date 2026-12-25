@@ -106,6 +106,64 @@ def summarise_by_area(
     return {label: sum(m.get(label, 0.0) for m in weights_by_cell.values()) for label in labels}
 
 
+def province_band_totals(raster_dir: Path | str, provinces: Any) -> pd.DataFrame:
+    """Sum every age-band raster inside each province polygon.
+
+    ``provinces`` is a GeoDataFrame with ``province_code`` and geometry. A cell
+    counts for a province when its centre lies inside the polygon. Returns one
+    row per province and band code. Missing rasters raise rather than being
+    read as zero population.
+    """
+    import rasterio
+    from rasterio.mask import mask
+
+    absent = missing_bands(raster_dir)
+    if absent:
+        raise FileNotFoundError(f"age-band rasters missing for bands: {', '.join(absent)}")
+    rows: list[dict[str, Any]] = []
+    for code, path in band_paths(raster_dir).items():
+        with rasterio.open(path) as source:
+            shapes = provinces.to_crs(source.crs)
+            for province_code, geometry in zip(shapes["province_code"], shapes.geometry):
+                data, _ = mask(source, [geometry], crop=True, filled=False)
+                band = data[0]
+                # Negative values are the no-data code of some tiles, never people.
+                total = float(band[band >= 0].sum()) if band.count() else 0.0
+                rows.append({"province_code": int(province_code), "band_code": code, "population": total})
+    return pd.DataFrame(rows)
+
+
+def province_code_from_tags(other_tags: Any) -> int | None:
+    """The two-digit Thai province code in an OSM ``ISO3166-2`` tag, or None."""
+    import re
+
+    if not isinstance(other_tags, str):
+        return None
+    match = re.search(r'"ISO3166-2"=>"TH-(\d{2})"', other_tags)
+    return int(match.group(1)) if match else None
+
+
+def read_osm_provinces(pbf_path: Path | str, province_codes: Any) -> Any:
+    """Province boundaries (administrative level 4) for the given codes from the OSM extract."""
+    import pyogrio
+
+    frame = pyogrio.read_dataframe(
+        pbf_path,
+        layer="multipolygons",
+        use_arrow=True,
+        columns=["osm_id", "name", "admin_level", "boundary", "other_tags"],
+        where="boundary = 'administrative' AND admin_level = '4'",
+    )
+    frame["province_code"] = frame["other_tags"].map(province_code_from_tags)
+    wanted = {int(code) for code in province_codes}
+    found = frame[frame["province_code"].isin(wanted)].copy()
+    missing = sorted(wanted - set(found["province_code"].astype(int)))
+    if missing or found["province_code"].duplicated().any():
+        raise ValueError(f"province boundaries not found exactly once for codes: {missing or 'duplicates'}")
+    found["province_code"] = found["province_code"].astype(int)
+    return found[["province_code", "name", "geometry"]].sort_values("province_code").reset_index(drop=True)
+
+
 def provenance(raster_dir: Path | str, year: int = 2026) -> dict[str, Any]:
     """Minimal record for the run manifest."""
     return {

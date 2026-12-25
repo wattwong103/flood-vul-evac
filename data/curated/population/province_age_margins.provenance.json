@@ -1,0 +1,59 @@
+{
+  "built_at": "2026-12-23T19:05:36+00:00",
+  "population_source": {
+    "source_id": "worldpop-tha-age-sex-2026-r2025a",
+    "doi": "10.5258/SOTON/WP00841",
+    "licence": "CC BY 4.0",
+    "year": 2026,
+    "rasters": 20,
+    "method": "sum of every raster cell whose centre lies inside the province boundary"
+  },
+  "boundary_source": {
+    "source_id": "geofabrik-thailand-osm-20261009",
+    "administrative_level": 4,
+    "file": "thailand-261009.osm.pbf"
+  },
+  "provinces": {
+    "10": "กรุงเทพมหานคร",
+    "11": "จังหวัดสมุทรปราการ",
+    "12": "จังหวัดนนทบุรี",
+    "13": "จังหวัดปทุมธานี",
+    "14": "จังหวัดพระนครศรีอยุธยา",
+    "24": "จังหวัดฉะเชิงเทรา",
+    "73": "จังหวัดนครปฐม",
+    "74": "จังหวัดสมุทรสาคร"
+  },
+  "age_bands": {
+    "5-14": [
+      "05",
+      "10"
+    ],
+    "15-24": [
+      "15",
+      "20"
+    ],
+    "25-44": [
+      "25",
+      "30",
+      "35",
+      "40"
+    ],
+    "45-59": [
+      "45",
+      "50",
+      "55"
+    ],
+    "60+": [
+      "60",
+      "65",
+      "70",
+      "75",
+      "80",
+      "85",
+      "90"
+    ]
+  },
+  "population_in_frame": 22360220.484375,
+  "population_under_five_outside_frame": 732303.53515625,
+  "meaning": "modelled 2026 population by age band, both sexes together; not registered population"
+}
