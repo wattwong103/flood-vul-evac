@@ -18,6 +18,8 @@ Reviewed 2026-09-29.
 
 - Bangkok Metropolitan Administration. *Building footprints with storey count, use code and material, all 50 districts.* No written licence on file. Provided to Chulalongkorn University for research; use in this project, including building-level values in public outputs, confirmed by North on 2026-12-23. Registry status `permitted`: a run uses it only when its configuration names it, and the raw files are never committed or redistributed. Building names, house numbers and addresses are never read. Survey date not stated; landmark buildings bracket it to about 2016–2017.
 
+- Office of Transport and Traffic Policy and Planning (OTP), Namtang journey planner. *Bangkok multi-agency GTFS feed, service calendar 2019–2020.* No written licence on file. Held by Chulalongkorn University for research; use in this project, including derived values in public outputs, confirmed by North on 2026-12-24. Registry status `permitted`. See [`TRANSIT_EXPOSURE.md`](TRANSIT_EXPOSURE.md).
+
 ## Methods and software
 
 - Kassis, T., Agarwal, V., He, Y., Patel, D., & Brueckner, A. M. (2026). *Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents*. arXiv:2609.00065. https://doi.org/10.48550/arXiv.2609.00065
