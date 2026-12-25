@@ -1,8 +1,8 @@
 {
-  "registry_version": "2026-09-30.6",
+  "registry_version": "2026-12-24.1",
   "country": "Thailand",
   "scope": "Bangkok flood exposure and evacuation research",
-  "policy": "A source is approved only when it is publicly accessible and has explicit reuse permission at resource level.",
+  "policy": "A source is approved only when it is publicly accessible and has explicit reuse permission at resource level. A source is permitted when it is not publicly downloadable but is held under a stated permission, recorded in permission_basis: a run may use it only where the run names it, its raw bytes are never committed or redistributed, and it never counts as approved.",
   "sources": [
     {
       "source_id": "gistda-flood-extent-1day-v1",
@@ -378,6 +378,29 @@
       "coverage_url": "https://download.geofabrik.de/asia/thailand.poly",
       "coverage_sha256": "a0ac1e0a8f1de80356a7c92684cd6d8f068eb4ef4ae84ad3288134e63b1e72c7",
       "notes": "Re-freeze approved by North on 2026-10-10 after the 2026-09-29 dated URL returned 404. Replaces geofabrik-thailand-osm-20260929 for all four frozen pilot AOIs; the coverage polygon returned 2026-10-08 contains Khlong San, Sai Mai, Din Daeng and Min Buri. All four AOI boundary areas and geometry hashes are byte-identical to the 2026-09-29 extract, so only the network source hash moves. Use the dated URL, never the rotating -latest alias, so the recorded checksum stays verifiable."
+    },
+    {
+      "source_id": "bma-building-footprints-storeys",
+      "agency": "Bangkok Metropolitan Administration",
+      "dataset": "Building footprints with storey count, use code and material, all 50 districts",
+      "model_role": "Storey evidence for building height; a candidate footprint source in a later task",
+      "resource_url": "",
+      "format": "ESRI shapefile polygons without attributes, plus a CSV attribute table; joined by location and footprint area",
+      "spatial_resolution": "One polygon per building, EPSG:32647",
+      "temporal_resolution": "Static survey; date not stated in the files. Landmark buildings bracket it to about 2016-2017 (indicative)",
+      "authentication": "Not publicly downloadable; files held by the project",
+      "licence": "No written licence on file",
+      "attribution": "Bangkok Metropolitan Administration",
+      "permission_basis": "Provided by the Bangkok Metropolitan Administration to Chulalongkorn University for research. Use in this project, including building-level values in public outputs, confirmed by North on 2026-12-23.",
+      "status": "permitted",
+      "reviewed_at": "2026-12-24",
+      "input_sha256": {
+        "polygons": "59711767be7359ced85e664f6f12b639a6993ff0ceed91b616e26db5431d2c64",
+        "polygons_shx": "a3942168ce3654db7a46e4fcadc19f82f15dbd2fc95837429e36f7e920abedb1",
+        "polygons_prj": "c77be1866509aabe2a1252f1985cf6edf712ac78fb01f3cc0a0c6a5a82e2f250",
+        "table": "e51da7a1266bdf6a22b7b0e524271fd6ffadbd36f1295b9b50cd6c52862ab761"
+      },
+      "notes": "Only storey count, use code, material code, footprint area, coordinates and geometry are read. Building names, house numbers, district and addresses in the source table are never loaded, and a use or material code that is not a short number is set aside. Storeys are converted to metres at the stated metres-per-level assumption, so the height is derived, not measured. A building rebuilt after the survey can carry a stale storey count. Raw files stay outside git."
     }
   ]
 }

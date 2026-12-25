@@ -63,6 +63,16 @@ def _registry() -> SourceRegistry:
                     "licence": "proprietary",
                     "status": "rejected",
                 },
+                {
+                    "source_id": "permitted-source",
+                    "agency": "D",
+                    "dataset": "D",
+                    "model_role": "R",
+                    "resource_url": "",
+                    "licence": "No written licence on file",
+                    "status": "permitted",
+                    "permission_basis": "Provided to the project for research; confirmed by the owner.",
+                },
             ],
         }
     )
@@ -84,6 +94,60 @@ def test_licence_gate_blocks_unapproved(source_id: str) -> None:
 def test_licence_gate_blocks_unknown_source() -> None:
     with pytest.raises(LicenceGateError):
         _registry().require_approved(["not-registered"])
+
+
+def test_permitted_source_never_passes_the_approved_gate() -> None:
+    """A source held under permission is not public, so it is not approved."""
+    with pytest.raises(LicenceGateError) as error:
+        _registry().require_approved(["permitted-source"])
+    assert "permitted-source" in str(error.value)
+
+
+def test_usable_gate_admits_approved_and_permitted() -> None:
+    resolved = _registry().require_usable(["ok-source", "permitted-source"])
+    assert [source.source_id for source in resolved] == ["ok-source", "permitted-source"]
+
+
+@pytest.mark.parametrize("source_id", ["verify-source", "rejected-source", "not-registered"])
+def test_usable_gate_blocks_everything_else(source_id: str) -> None:
+    with pytest.raises(LicenceGateError) as error:
+        _registry().require_usable(["ok-source", source_id])
+    assert source_id in str(error.value)
+
+
+@pytest.mark.parametrize("basis", ["absent", None, "   ", 7])
+def test_permitted_source_must_state_its_permission_basis(basis) -> None:
+    source = {
+        "source_id": "no-basis",
+        "resource_url": "",
+        "licence": "No written licence on file",
+        "status": "permitted",
+    }
+    if basis != "absent":
+        source["permission_basis"] = basis
+    payload = {"registry_version": "test", "country": "Thailand", "sources": [source]}
+    with pytest.raises(ValueError, match="permission_basis"):
+        SourceRegistry(payload)
+
+
+def test_registry_summary_counts_permitted_sources() -> None:
+    counts = _registry().summary()["counts"]
+    assert counts == {"approved": 1, "permitted": 1, "verify": 1, "rejected": 1}
+
+
+def test_project_registry_holds_the_bma_building_source() -> None:
+    from bkkflow.sources.registry import SourceRegistry as Registry
+    from bkkflow.util import DATA_DIR, read_json
+
+    payload = read_json(DATA_DIR / "source-registry.json")
+    registry = Registry(payload)
+    source = registry.get("bma-building-footprints-storeys")
+    assert source.status == "permitted"
+    assert "Bangkok Metropolitan Administration" in source.raw["attribution"]
+    assert "Chulalongkorn" in source.raw["permission_basis"]
+    assert "permitted" in registry.policy
+    # Every source that was approved stays approved under the unchanged gate.
+    assert registry.require_approved(["osm-thailand-geofabrik"])[0].is_approved
 
 
 def test_registry_rejects_duplicate_source_ids() -> None:

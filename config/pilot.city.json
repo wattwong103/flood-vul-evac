@@ -28,6 +28,12 @@
     "coverage_url": "https://download.geofabrik.de/asia/thailand.poly",
     "rationale": "A dated country extract covers the complete BMA source extent. Re-frozen from the withdrawn 2026-09-29 dated URL (now 404) by North on 2026-10-10; the dated path is used rather than the rotating -latest alias so the recorded checksum stays verifiable. The publisher polygon is checked against the AOI before reuse; source coverage does not prove mapping completeness."
   },
+  "building_storeys": {
+    "source_id": "bma-building-footprints-storeys",
+    "decided_by": "North",
+    "decided_at": "2026-12-24",
+    "rationale": "Inside Bangkok only 8.1 percent of OSM footprints carry any height evidence. The BMA building survey raises that to 72.5 percent. It is a permitted source, not an approved one: the project holds the files under a recorded permission and they must be staged with pipeline/stage_bma_buildings.py before a city run. Storeys are converted at the stated metres-per-level assumption, the survey dates from about 2016-2017, and height never makes a building a refuge."
+  },
   "storage_crs": "OGC:CRS84",
   "analysis_crs": "EPSG:32647",
   "analysis_crs_decision": {

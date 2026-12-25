@@ -338,3 +338,12 @@ test("observed-water shares show only the max-extent denominator (BKK-054)", () 
   assert.equal(formatObservedShare(null, "max_extent_unavailable"), NOT_COMPUTED);
   assert.equal(formatObservedShare(null, null), NOT_COMPUTED);
 });
+
+test("a permitted source is a recognised registry state with its own wording", async () => {
+  const { isSourceStatus, SOURCE_STATUSES, SOURCE_STATUS_COPY } = await import("../src/lib/api.ts");
+  assert.equal(isSourceStatus("permitted"), true);
+  assert.deepEqual([...SOURCE_STATUSES], ["approved", "permitted", "verify", "rejected"]);
+  assert.match(SOURCE_STATUS_COPY.permitted.sentence, /Not publicly downloadable/);
+  // Permitted is never worded as approved.
+  assert.notEqual(SOURCE_STATUS_COPY.permitted.label, SOURCE_STATUS_COPY.approved.label);
+});

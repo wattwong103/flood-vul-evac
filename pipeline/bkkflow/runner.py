@@ -48,7 +48,7 @@ from .sensitivity import (
     require_baseline_matches_scenario,
     select_run_case,
 )
-from .sources import pilot_stage
+from .sources import bma_buildings, pilot_stage
 from .sources.registry import load_registry
 from .util import (
     CURATED_DIR,
@@ -286,6 +286,13 @@ def execute_run(
     # ---- licence gate ----------------------------------------------------
     required_sources = [bundle.sources["population"], bundle.sources["osm"]]
     registry.require_approved(required_sources)
+    # A storey reference is used only when this pilot's configuration names
+    # one. It is resolved here, with the other source gates, so a missing or
+    # mismatched reference stops the run before any stage is computed.
+    storey_reference, storey_version = bma_buildings.resolve_for_run(pilot, registry=registry)
+    if storey_version is not None:
+        context.source_versions.append(storey_version)
+        context.warn(bma_buildings.RUN_WARNING)
     stage_start = time.time()
     context.record("sources", time.time() - stage_start, rows=len(registry), note="licence gate passed")
 
@@ -473,6 +480,7 @@ def execute_run(
         aoi_frame=aoi_frame,
         analysis_crs=analysis_crs,
         building_version=f"{bundle.versions['buildings']}-{osm_provenance['fetches'][1]['retrieved_at'][:10]}",
+        storey_reference=storey_reference,
     )
     coverage = buildings_module.height_coverage(building_table)
     if coverage.get("coverage_share", 0) < 0.5:
@@ -1024,6 +1032,7 @@ def _build_stats(
     report: validate_module.ValidationReport,
 ) -> dict[str, Any]:
     """Assemble the API-facing statistics payload from the contract."""
+    source_registry = load_registry()
     peak_states = edge_states[
         (edge_states["time_s"] == scenario.peak_time_s) & (edge_states["mode"] == mobility_module.MODE_WALK)
     ]
@@ -1090,11 +1099,13 @@ def _build_stats(
             "checks_failed": report.as_dict()["checks_failed"],
         },
         "warnings": context.warnings,
+        # Each source is listed with its registry status. Every source of a
+        # run passed a gate, but a permitted one is never reported as approved.
         "sources": [
             {
                 "source_id": entry["source_id"],
                 "licence": entry["licence_snapshot"].split(" (c)", 1)[0],
-                "status": "approved",
+                "status": source_registry.get(entry["source_id"]).status,
             }
             for entry in manifest["source_versions"]
         ],

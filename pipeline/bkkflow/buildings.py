@@ -8,10 +8,19 @@ So height and refuge eligibility are separate fields, separate layers, and
 separate confidences. A tall building is an exposure and capacity *input*; a
 refuge is a reviewed record with an operator, hours and verified capacity.
 
-Height provenance is ranked: measured/tagged OSM height first, then
-``building:levels`` converted at a stated metres-per-level assumption, then
-nothing. Where no source exists the height is null and the record is marked
-``unknown`` rather than filled with a default.
+Height provenance is ranked: measured/tagged OSM height first, then a storey
+reference where a run supplies one, then ``building:levels``, the last two
+converted at a stated metres-per-level assumption, then nothing. Where no
+source exists the height is null and the record is marked ``unknown`` rather
+than filled with a default.
+
+The storey reference is the BMA building survey. A footprint takes the storey
+count of the reference building under its interior point. That rule was chosen
+on measurement (2026-12-24, about 274,000 footprints): it agreed with OSM levels at
+least as well as largest-overlap, tallest-overlapping and overlap-weighted
+rules, and it is the simplest. Half of OSM footprints sit over several
+reference buildings, so the lowest and highest storey counts inside each
+footprint are recorded beside the chosen one.
 """
 
 from __future__ import annotations
@@ -22,6 +31,7 @@ from typing import Any
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
 
 METRES_PER_LEVEL = 3.0
 METRES_PER_LEVEL_SOURCE = (
@@ -31,9 +41,22 @@ METRES_PER_LEVEL_SOURCE = (
 
 HEIGHT_SOURCE_RANK = {
     "osm_height": 1,
-    "osm_building_levels": 2,
-    "unknown": 3,
+    "bma_storeys": 2,
+    "osm_building_levels": 3,
+    "unknown": 4,
 }
+
+#: Columns a storey reference adds to the building table. They are absent when
+#: a run supplies no reference, so such a run's table is unchanged.
+REFERENCE_COLUMNS = (
+    "osm_levels",
+    "bma_storeys",
+    "bma_storeys_min",
+    "bma_storeys_max",
+    "bma_buildings_inside",
+    "bma_use_code",
+    "bma_material_code",
+)
 
 # Residential-capable tags, used for dasymetric allocation only.
 RESIDENTIAL_TAGS = {
@@ -92,14 +115,106 @@ def _parse_levels(value: Any) -> float | None:
     return float(number.group(1))
 
 
+def match_reference_storeys(
+    footprints: gpd.GeoSeries, reference: gpd.GeoDataFrame
+) -> pd.DataFrame:
+    """Storey evidence for each footprint, in footprint order.
+
+    ``bma_storeys`` is the storey count of the reference building under the
+    footprint's interior point, its boundary included. Where several reference
+    polygons hold that point, as when it falls on a shared wall, the one
+    covering most of the footprint is taken, then the first in reference
+    order. ``bma_buildings_inside`` counts the
+    reference buildings whose own interior point lies in the footprint, and
+    ``bma_storeys_min``/``bma_storeys_max`` span those and the chosen one.
+    """
+    count = len(footprints)
+    result = pd.DataFrame(
+        {
+            "bma_storeys": np.full(count, np.nan),
+            "bma_storeys_min": np.full(count, np.nan),
+            "bma_storeys_max": np.full(count, np.nan),
+            "bma_buildings_inside": np.zeros(count, dtype="int64"),
+            "bma_use_code": pd.Series([None] * count, dtype=object),
+            "bma_material_code": pd.Series([None] * count, dtype=object),
+        }
+    )
+    if count == 0 or reference.empty:
+        return result
+    if reference.crs is not None and footprints.crs is not None and reference.crs != footprints.crs:
+        reference = reference.to_crs(footprints.crs)
+
+    # Only reference buildings near these footprints are worth indexing.
+    min_x, min_y, max_x, max_y = footprints.total_bounds
+    bounds = shapely.bounds(reference.geometry.to_numpy())
+    near = (
+        (bounds[:, 2] >= min_x) & (bounds[:, 0] <= max_x)
+        & (bounds[:, 3] >= min_y) & (bounds[:, 1] <= max_y)
+    )
+    reference = reference[near]
+    if reference.empty:
+        return result
+    # One invalid polygon can abort a spatial test, and the survey holds some.
+    reference_geometries = shapely.make_valid(reference.geometry.to_numpy())
+    footprint_geometries = footprints.to_numpy()
+    storeys = reference["storeys"].to_numpy(dtype="float64")
+
+    # "intersects" keeps a point lying exactly on a reference boundary, which
+    # "within" would drop on both sides of a shared wall.
+    footprint_index, reference_index = shapely.STRtree(reference_geometries).query(
+        shapely.point_on_surface(footprint_geometries), predicate="intersects"
+    )
+    chosen = pd.DataFrame({"footprint": footprint_index, "reference": reference_index})
+    chosen["cover"] = 0.0
+    tied = chosen["footprint"].duplicated(keep=False).to_numpy()
+    if tied.any():
+        # Rounded to a square centimetre, so two buildings covering the same
+        # share are a tie for reference order to settle, not for float noise.
+        chosen.loc[tied, "cover"] = np.round(
+            shapely.area(
+                shapely.intersection(
+                    footprint_geometries[chosen.loc[tied, "footprint"].to_numpy()],
+                    reference_geometries[chosen.loc[tied, "reference"].to_numpy()],
+                )
+            ),
+            4,
+        )
+    chosen = (
+        chosen.sort_values(["footprint", "cover", "reference"], ascending=[True, False, True], kind="stable")
+        .drop_duplicates("footprint")[["footprint", "reference"]]
+    )
+    at, pick = chosen["footprint"].to_numpy(), chosen["reference"].to_numpy()
+    result.loc[at, "bma_storeys"] = storeys[pick]
+    result.loc[at, "bma_use_code"] = reference["use_code"].to_numpy()[pick]
+    result.loc[at, "bma_material_code"] = reference["material_code"].to_numpy()[pick]
+
+    inside_reference, inside_footprint = shapely.STRtree(footprint_geometries).query(
+        shapely.point_on_surface(reference_geometries), predicate="within"
+    )
+    inside = pd.DataFrame({"footprint": inside_footprint, "reference": inside_reference})
+    counts = inside.groupby("footprint").size()
+    result.loc[counts.index.to_numpy(), "bma_buildings_inside"] = counts.to_numpy()
+    spread = pd.concat([chosen, inside], ignore_index=True).drop_duplicates()
+    spread["storeys"] = storeys[spread["reference"].to_numpy()]
+    span = spread.groupby("footprint")["storeys"].agg(["min", "max"])
+    result.loc[span.index.to_numpy(), "bma_storeys_min"] = span["min"].to_numpy()
+    result.loc[span.index.to_numpy(), "bma_storeys_max"] = span["max"].to_numpy()
+    return result
+
+
 def build_building_table(
     buildings: gpd.GeoDataFrame,
     *,
     aoi_frame: gpd.GeoDataFrame,
     analysis_crs: str,
     building_version: str,
+    storey_reference: gpd.GeoDataFrame | None = None,
 ) -> gpd.GeoDataFrame:
-    """Normalise footprints into the building table with ranked height evidence."""
+    """Normalise footprints into the building table with ranked height evidence.
+
+    ``storey_reference`` is the staged BMA building reference. Without it the
+    table is exactly what it was before the reference existed.
+    """
     frame = buildings.copy()
     if frame.empty:
         return frame
@@ -176,19 +291,39 @@ def build_building_table(
 
     frame["height_m"] = tagged_height
     frame["height_source"] = np.where(tagged_height.notna(), "osm_height", "unknown")
-    fill = levels.notna() & tagged_height.isna()
+    if storey_reference is not None:
+        evidence = match_reference_storeys(frame.geometry, storey_reference)
+        for column in evidence.columns:
+            frame[column] = evidence[column].to_numpy()
+        from_reference = frame["bma_storeys"].notna() & tagged_height.isna()
+        if from_reference.any():
+            frame.loc[from_reference, "height_m"] = (
+                frame.loc[from_reference, "bma_storeys"] * METRES_PER_LEVEL
+            ).round(2)
+            frame.loc[from_reference, "height_source"] = "bma_storeys"
+    fill = levels.notna() & (frame["height_source"] == "unknown")
     if fill.any():
         frame.loc[fill, "height_m"] = (levels[fill] * METRES_PER_LEVEL).round(2)
         frame.loc[fill, "height_source"] = "osm_building_levels"
 
     frame["height_levels"] = levels
+    if storey_reference is not None:
+        # height_levels is the count the height was derived from; the OSM tag
+        # stays visible beside it.
+        frame["osm_levels"] = levels.astype("float64")
+        used_reference = frame["height_source"] == "bma_storeys"
+        frame.loc[used_reference, "height_levels"] = frame.loc[used_reference, "bma_storeys"]
     frame["height_confidence"] = np.where(
         frame["height_source"] == "osm_height",
         "tagged",
-        np.where(frame["height_source"] == "osm_building_levels", "derived_from_levels", "unknown"),
+        np.where(
+            frame["height_source"] == "bma_storeys",
+            "derived_from_bma_storeys",
+            np.where(frame["height_source"] == "osm_building_levels", "derived_from_levels", "unknown"),
+        ),
     )
     frame["height_metres_per_level"] = np.where(
-        frame["height_source"] == "osm_building_levels", METRES_PER_LEVEL, np.nan
+        frame["height_source"].isin(["osm_building_levels", "bma_storeys"]), METRES_PER_LEVEL, np.nan
     )
 
     frame["building_version"] = building_version
@@ -223,6 +358,7 @@ def build_building_table(
         "height_source",
         "height_confidence",
         "height_metres_per_level",
+        *REFERENCE_COLUMNS,
         "centre_x",
         "centre_y",
         "osm_shelter_tag",
@@ -248,16 +384,72 @@ def height_coverage(buildings: gpd.GeoDataFrame) -> dict[str, Any]:
         return {"buildings": 0}
     tagged = int((buildings["height_source"] == "osm_height").sum())
     from_levels = int((buildings["height_source"] == "osm_building_levels").sum())
-    unknown = total - tagged - from_levels
-    return {
+    from_reference = int((buildings["height_source"] == "bma_storeys").sum())
+    unknown = total - tagged - from_levels - from_reference
+    coverage: dict[str, Any] = {
         "buildings": total,
         "tagged_height": tagged,
         "derived_from_levels": from_levels,
         "unknown_height": unknown,
-        "coverage_share": round((tagged + from_levels) / total, 4),
+        "coverage_share": round((tagged + from_levels + from_reference) / total, 4),
         "metres_per_level": METRES_PER_LEVEL,
         "metres_per_level_source": METRES_PER_LEVEL_SOURCE,
     }
+    # Reported only for a table built with a storey reference, so a run without
+    # one keeps the report it has always written.
+    if "bma_storeys" in buildings.columns:
+        coverage["derived_from_bma_storeys"] = from_reference
+    return coverage
+
+
+#: OSM level bands for the agreement report: (label, lowest, below). Each band
+#: is half-open, so a half level such as 2.5 falls in "2" and every compared
+#: footprint lands in exactly one band.
+AGREEMENT_BANDS = (
+    ("under 1", None, 1),
+    ("1", 1, 2),
+    ("2", 2, 3),
+    ("3", 3, 4),
+    ("4", 4, 5),
+    ("5-7", 5, 8),
+    ("8-22", 8, 23),
+    ("23+", 23, None),
+)
+
+
+def storey_agreement(buildings: pd.DataFrame) -> dict[str, Any]:
+    """Compare reference storeys with OSM levels where a footprint has both.
+
+    The difference is reference minus OSM. Both are evidence and neither is
+    ground truth: OSM levels are volunteered, so this reports consistency, not
+    the accuracy of either source.
+    """
+    if not {"bma_storeys", "osm_levels"} <= set(buildings.columns):
+        return {"compared": 0, "bands": []}
+    both = buildings[buildings["bma_storeys"].notna() & buildings["osm_levels"].notna()]
+    if both.empty:
+        return {"compared": 0, "bands": []}
+    levels = both["osm_levels"].astype("float64")
+    difference = both["bma_storeys"].astype("float64") - levels
+
+    def summary(selected: pd.Series) -> dict[str, Any]:
+        return {
+            "compared": int(len(selected)),
+            "exact_share": round(float((selected == 0).mean()), 4),
+            "within_one_share": round(float((selected.abs() <= 1).mean()), 4),
+            "mean_difference": round(float(selected.mean()), 4),
+        }
+
+    bands: list[dict[str, Any]] = []
+    for label, lowest, below in AGREEMENT_BANDS:
+        in_band = pd.Series(True, index=levels.index)
+        if lowest is not None:
+            in_band &= levels >= lowest
+        if below is not None:
+            in_band &= levels < below
+        if in_band.any():
+            bands.append({"osm_levels": label, **summary(difference[in_band])})
+    return {**summary(difference), "bands": bands}
 
 
 def candidate_destinations(buildings: gpd.GeoDataFrame) -> pd.DataFrame:

@@ -2,7 +2,8 @@
 
 **Live list:** 11 October 2026; updated 20 October 2026 (paper scope,
 BKK-016a, BKK-052, BKK-053, BKK-054), 21 October 2026 (BKK-055),
-23 October 2026 (BKK-056) and 10 November 2026 (BKK-056a)
+23 October 2026 (BKK-056), 10 November 2026 (BKK-056a) and 24 December 2026
+(BKK-039a)
 
 **Baseline:** `main` at merge commit `959d6f9` (PR #77)
 
@@ -53,8 +54,10 @@ holder before work assigned to that role starts.
 | P0 | BKK-036C — hydraulic model and held-out validation | BLOCKED | Flood-model owner | BKK-036A, BKK-036B |
 | P0 | BKK-037 — verified evacuation destinations and capacities | EXTERNAL | Data steward + operators | BKK-035 |
 | P0 | BKK-038 — Bangkok mobility calibration and joint sensitivity | DECISION | Mobility owner | BKK-034 |
-| P1 | BKK-039 — Bangkok building-height validation | EXTERNAL | Data steward + exposure owner | BKK-035 |
-| P1 | BKK-040 — admitted citywide run | BLOCKED | Scientific owner + implementer | BKK-034, BKK-035, BKK-036A/B/C, BKK-037, BKK-038, BKK-039, BKK-041 |
+| P1 | BKK-039a — BMA storeys as height evidence on OSM footprints | IN PROGRESS | Implementer (PR open), then North (review and merge) | — |
+| P1 | BKK-039b — BMA footprints as the footprint source | DECISION | North + exposure owner | BKK-039a |
+| P1 | BKK-039c — Open Buildings 2.5D height against the BMA reference | READY | Implementer | BKK-039a |
+| P1 | BKK-040 — admitted citywide run | BLOCKED | Scientific owner + implementer | BKK-034, BKK-035, BKK-036A/B/C, BKK-037, BKK-038, BKK-039a/c, BKK-041 |
 | P1 | BKK-041 — directed vehicle routing | READY | Implementer | — |
 | P1 | BKK-042 — explicit run-scale identity in the UI | READY | Implementer | — |
 | P1 | BKK-043 — comparison-figure presentation repair | READY | Implementer | — |
@@ -175,12 +178,50 @@ time periods and meaning of weighted agents.
 
 ### BKK-039 — Validate building height locally
 
-- Ingest the approved 2023 Open Buildings 2.5D layer as an estimated exposure
+Split on 24 December 2026, after North cleared the Bangkok Metropolitan
+Administration (BMA) building survey for use, including building-level values
+in public outputs. The survey holds 2.03 million footprints with storey counts
+and dates from about 2016–2017 by its landmark buildings. Throughout: never
+infer occupancy, structural safety, refuge eligibility or capacity from height
+alone.
+
+#### BKK-039a — BMA storeys as height evidence on OSM footprints
+
+- Register the survey as a `permitted` source: held under a recorded
+  permission, not publicly downloadable, never passing the approved gate.
+- Stage it by joining polygons to the attribute table on location and
+  footprint area, reading no name, house-number or address field.
+- Rank BMA storeys above OSM `building:levels` and below a tagged OSM height.
+  A footprint takes the storey count of the BMA building under its interior
+  point (North, 24 December 2026, on measurement of five rules).
+- A run uses the source only when its configuration names it; the registry pins
+  the source files by hash (polygons, their index and projection
+  files, and the table). The city configuration names it (North, 24 December
+  2026); the four pilot areas and the legacy pilot do not, so released bundles
+  are unchanged. A city run now needs the reference staged first.
+- Evidence: `data/curated/city/building_storeys_agreement.json`. Height
+  evidence inside Bangkok rises from 8.1% to 72.5% of OSM footprints; BMA
+  storeys are within one storey of OSM levels for 85.3% of 17,691 footprints
+  carrying both, and read lower on tall buildings. A verification city run
+  with the source on published and passed validation (8 of 8 checks); it is
+  not an admitted city result.
+
+#### BKK-039b — BMA footprints as the footprint source
+
+- Decide whether BMA's 2.03 million footprints replace the 273,769 OSM
+  footprints inside Bangkok, with OSM kept where BMA has none.
+- This changes every building count and exposure figure and needs a rule for
+  buildings newer than the survey, so it needs North's decision and a
+  cross-harness review before any implementation.
+
+#### BKK-039c — Open Buildings 2.5D height against the BMA reference
+
+- Ingest the approved Open Buildings 2.5D layer as an estimated exposure
   attribute with immutable source identity.
-- Compare it with a representative trusted Bangkok sample and report coverage,
-  bias and error by height band and urban form.
-- Never infer occupancy, structural safety, refuge eligibility or capacity from
-  height alone.
+- Compare its 2016 or 2017 layer, the years nearest the survey, with BMA
+  storeys, and report coverage, bias and error by storey band and building use.
+  Report bias in metres across 2.8–3.5 m per storey, since 3.0 m is an
+  assumption.
 
 ### BKK-040 — Produce a new citywide result
 

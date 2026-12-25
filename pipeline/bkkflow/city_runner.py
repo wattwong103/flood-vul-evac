@@ -39,7 +39,7 @@ from .code_identity import capture_code_identity, verify_code_identity
 from .city_method import PUBLIC_GRID_M
 from .sources.registry import load_registry
 from .sources.population_source import CITY_DATASET, CITY_SOURCE_ID, count_raster_url
-from .sources import city_osm, destinations as destinations_source, gsw, mitrearth
+from .sources import bma_buildings, city_osm, destinations as destinations_source, gsw, mitrearth
 from .util import CURATED_DIR, RUNS_DIR, read_json, sha256_file, utc_now_iso, write_json
 
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
@@ -227,6 +227,10 @@ def execute_city_run(
     city_osm.validate_cached_ingest(ingest, aoi_frame, CURATED_DIR / "city")
     population_version = population_source_version(aoi_id)
     coverage_reference = save_coverage(ingest["coverage"], run_dir)
+    # A storey reference is used only when the city configuration names one.
+    storey_reference, storey_version = bma_buildings.resolve_for_run(config, registry=load_registry())
+    if storey_version is not None:
+        warnings.append(bma_buildings.RUN_WARNING)
     record("sources", time.time() - stage_start, rows=int(ingest["road_ways"]),
            note="regional PBF extract via GDAL, not tiled Overpass")
 
@@ -260,6 +264,7 @@ def execute_city_run(
         aoi_frame=aoi_frame,
         analysis_crs=analysis_crs,
         building_version=f"bkk-city-{ingest['retrieved_at'][:10]}",
+        storey_reference=storey_reference,
     )
     coverage = buildings_module.height_coverage(building_table)
     buildings_out = building_table.drop(columns="geometry").copy()
@@ -595,6 +600,8 @@ def execute_city_run(
     extent_source = _max_extent_source_version(observed)
     if extent_source is not None:
         source_versions.append(extent_source)
+    if storey_version is not None:
+        source_versions.append(storey_version)
 
     manifest = manifest_module.build_manifest(
         code_identity=verify_code_identity(code_identity, run_dir),
@@ -737,6 +744,12 @@ def execute_city_run(
             "tagged_height": coverage.get("tagged_height"),
             "derived_from_levels": coverage.get("derived_from_levels"),
             "unknown_height": coverage.get("unknown_height"),
+            # Present only when the run used a storey reference.
+            **(
+                {"derived_from_bma_storeys": coverage["derived_from_bma_storeys"]}
+                if "derived_from_bma_storeys" in coverage
+                else {}
+            ),
         },
         "water": water_stats,
         "flood": {
@@ -806,6 +819,8 @@ def execute_city_run(
                 "licence": "CC BY 4.0",
                 "status": "approved" if extent_source is not None else "unavailable",
             },
+            # Listed only when the run used the storey reference, with its registry status.
+            *([bma_buildings.stats_source_entry(storey_version)] if storey_version is not None else []),
         ],
         "elapsed_seconds": round(time.time() - started, 1),
     }

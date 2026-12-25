@@ -77,10 +77,11 @@ export function isTimeProfile(value: unknown): value is TimeProfile {
   );
 }
 
-export type SourceStatus = "approved" | "verify" | "rejected";
+export type SourceStatus = "approved" | "permitted" | "verify" | "rejected";
 
 export const SOURCE_STATUSES: readonly SourceStatus[] = [
   "approved",
+  "permitted",
   "verify",
   "rejected",
 ] as const;
@@ -101,6 +102,12 @@ export const SOURCE_STATUS_COPY: Record<
     label: "Approved",
     glyph: "✓",
     sentence: "Accessible to anyone and explicitly reusable.",
+  },
+  permitted: {
+    label: "Permitted",
+    glyph: "◐",
+    sentence:
+      "Not publicly downloadable. Held under a recorded permission and used only by runs that name it.",
   },
   verify: {
     label: "Verify",
@@ -332,6 +339,8 @@ export type SourceRecord = {
   licence?: string | null;
   licence_url?: string | null;
   attribution?: string | null;
+  /** Stated only for a permitted source: who gave the permission and for what. */
+  permission_basis?: string | null;
   rate_limit?: string | null;
   archive_available?: string | boolean | null;
   status?: string | null;
