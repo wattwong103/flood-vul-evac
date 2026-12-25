@@ -151,8 +151,8 @@ reported in separate sections and are not combined into one figure.
 - **A permanent-water layer.** Removing the classification's permanent class,
   or the mapped water bodies, would be a second way to set permanent water
   aside. It would also remove some flooding along the banks.
-- **The 2020 rows.** Check sample sites against imagery, then either explain
-  them or drop the year.
+- **The 2020 rows.** North decided on 24 December 2026 to keep them, marked as
+  unexplained. Checking sample sites against imagery could still explain them.
 - **Weighting.** Stops and shapes could be weighted by departures. That is a
   different measure and would need its own review.
 

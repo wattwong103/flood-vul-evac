@@ -76,7 +76,7 @@ holder before work assigned to that role starts.
 | P1 | BKK-054 — GSW water-share denominator (yearly code 0 is mostly never-water) | IN PROGRESS | Implementer (BKK-054b PR), then paper owner | — |
 | P1 | BKK-055 — site flood views: the flood, trips cut off, flood observations | IN PROGRESS | Implementer (BKK-055a design PR), then app owner | BKK-055h waits on PR #94 for 2010/2011 |
 | P1 | BKK-056 — point-observation skill check with a baseline ladder | READY | Implementer (BKK-056b); Data steward (BKK-056c) | BKK-056c on an admitted point-observation source |
-| P2 | BKK-057a — transit exposed to observed flooding | IN PROGRESS | Implementer (PR open, stacked on BKK-039a) | BKK-039a (the `permitted` status) |
+| P2 | BKK-057a — transit exposed to observed flooding | IN PROGRESS | Implementer (PR open), then North (review and merge) | BKK-039a (the `permitted` status) |
 | P2 | BKK-057b — transit exposure on the site map | READY | App owner | BKK-057a |
 | P2 | BKK-057c — OTP traffic zones as a reporting geography | READY | Implementer | BKK-039a |
 | P2 | BKK-057d — MRT station ridership as time-of-day evidence | PARKED | Mobility owner | a rail mode in the model |
