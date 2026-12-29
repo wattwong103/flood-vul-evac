@@ -431,6 +431,26 @@
         "table": "e51da7a1266bdf6a22b7b0e524271fd6ffadbd36f1295b9b50cd6c52862ab761"
       },
       "notes": "Only storey count, use code, material code, footprint area, coordinates and geometry are read. Building names, house numbers, district and addresses in the source table are never loaded, and a use or material code that is not a short number is set aside. Storeys are converted to metres at the stated metres-per-level assumption, so the height is derived, not measured. A building rebuilt after the survey can carry a stale storey count. Raw files stay outside git."
+    },
+    {
+      "source_id": "otp-namtang-gtfs-2019-2020",
+      "agency": "Office of Transport and Traffic Policy and Planning (OTP), Namtang journey planner",
+      "dataset": "Bangkok multi-agency GTFS feed: bus, metro, light rail, rail and ferry stops, routes and shapes",
+      "model_role": "Transit network as an exposed asset: stops and route shapes tested against observed flood water. Not a transit mode in the mobility model",
+      "resource_url": "",
+      "format": "GTFS zip",
+      "spatial_resolution": "Stop points and route shape lines, EPSG:4326",
+      "temporal_resolution": "Service calendar 2019-01-01 to 2020-12-31",
+      "authentication": "Not publicly downloadable; file held by the project",
+      "licence": "No written licence on file",
+      "attribution": "Office of Transport and Traffic Policy and Planning (OTP), Namtang",
+      "permission_basis": "Held by Chulalongkorn University for research. Use in this project, including derived values in public outputs, confirmed by North on 2026-12-24.",
+      "status": "permitted",
+      "reviewed_at": "2026-12-24",
+      "input_sha256": {
+        "feed": "a66ff3c6b9472576cf329c3c74243934332d3db9aa0a52ca80918e0d801fafb2"
+      },
+      "notes": "The network as it was in 2019-2020: lines opened since are absent. The feed does not say whether a station is elevated, at grade or underground. Only the stops, routes, trips, stop_times, shapes, agency and calendar tables are read. The raw zip stays outside git."
     }
   ]
 }
